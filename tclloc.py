@@ -28,8 +28,8 @@ app = Flask(__name__)
 CORS(app)
 
 # On va chercher les secrets dans le système au lieu de les écrire ici
-USER = os.environ.get('GRANDLYON_USER')
-PASS = os.environ.get('GRANDLYON_PASS')
+USER = os.environ.get('GRAND_LYON_USER')
+PASS = os.environ.get('GRAND_LYON_PASSWORD')
 
 # --- Session HTTP réutilisée (connexion gardée ouverte = requêtes plus rapides) ---
 http = requests.Session()
@@ -42,7 +42,8 @@ NAMES = ['parkings', 'parkings_tr', 'traffic', 'accessibility', 'velov', 'stops'
 fetch_locks = {n: threading.Lock() for n in NAMES}   # une seule requête à la fois par jeu de données
 loaded_events = {n: threading.Event() for n in NAMES}  # levé dès qu'on a des données
 bus_lock = threading.Lock()
-
+initial_done = threading.Event()
+last_hit = {}
 # --- Cache pour stocker les données ---
 cache = {
     'parkings': None,
@@ -73,7 +74,7 @@ KEEP_FIELDS = {
     'stops': ['id', 'nom', 'code_station', 'lat', 'lon', 'desserte', 'commune', 'zone', 'pmr', 'adresse'],
     'velov': ['name', 'address', 'number', 'commune', 'lat', 'lng', 'available_bikes',
               'available_bike_stands', 'bike_stands', 'banking', 'status', 'last_update'],
-    'traffic': ['titre', 'message', 'type', 'cause', 'ligne_cli', 'ligne_com', 'mode'],
+    'traffic': ['titre', 'message', 'type', 'cause', 'ligne_cli', 'ligne_com', 'mode', 'debut', 'fin', 'last_update_fme'],
     'accessibility': ['type_equipement', 'nom_station', 'cause', 'debut_indispo', 'fin_indispo', 'equipement'],
 }
 
@@ -84,10 +85,11 @@ def fast_json(key, data):
     entry = _packed.get(key)
     if entry is None or entry[0] is not data:
         raw = json.dumps(data, ensure_ascii=False, separators=(',', ':')).encode('utf-8')
-        entry = (data, raw, gzip.compress(raw, 5))
+        entry = (data, gzip.compress(raw, 5))
+        del raw
         _packed[key] = entry
     use_gzip = 'gzip' in request.headers.get('Accept-Encoding', '')
-    resp = Response(entry[2] if use_gzip else entry[1], mimetype='application/json')
+    resp = Response(entry[1] if use_gzip else gzip.decompress(entry[1]), mimetype='application/json')
     if use_gzip:
         resp.headers['Content-Encoding'] = 'gzip'
     resp.headers['Vary'] = 'Accept-Encoding'
@@ -373,7 +375,7 @@ def load_line_family(kind, meta_name, wfs_name):
     if not local:
         print(f"✗ tracés {kind} : aucune géométrie exploitable")
         return
-    packed = {ligne: json.dumps({"values": traces}, ensure_ascii=False, separators=(',', ':')).encode('utf-8')
+    packed = {ligne: gzip.compress(json.dumps({"values": traces}, ensure_ascii=False, separators=(',', ':')).encode('utf-8'), 6)
               for ligne, traces in local.items()}
     del geo, meta, info, local   # gros objets : libérés tout de suite
     with lines_data_lock:
@@ -708,7 +710,7 @@ def fetch_covoit():
 
 # --- Endpoints avec cache ---
 def cached_response(name, empty):
-    """Sert le cache. S'il est encore vide, attend le chargement de fond (20 s max) ; sinon 503 pour que la page réessaie."""
+    last_hit[name] = time.time()
     if cache[name] is None:
         loaded_events[name].wait(20)
     if cache[name] is None:
@@ -798,7 +800,7 @@ def get_line_trace(ligne):
     if raw is None:
         return jsonify({"values": []})   # ligne sans tracé connu
     use_gzip = 'gzip' in request.headers.get('Accept-Encoding', '')
-    resp = Response(gzip.compress(raw, 5) if use_gzip else raw, mimetype='application/json')
+    resp = Response(raw if use_gzip else gzip.decompress(raw), mimetype='application/json')
     if use_gzip:
         resp.headers['Content-Encoding'] = 'gzip'
     resp.headers['Vary'] = 'Accept-Encoding'
@@ -953,7 +955,7 @@ def initial_load():
 # --- Fonction de rafraîchissement périodique du cache ---
 def refresh_cache():
     """Rafraîchit chaque donnée à son rythme : les Vélo'v changent vite, les arrêts presque jamais"""
-    every = {'parkings_tr': 60, 'velov': 60, 'traffic': 120, 'accessibility': 120, 'parkings': 3600, 'stops': 3600, 'lines': 6 * 3600, 'covoit': 6 * 3600}
+        every = {'parkings_tr': 60, 'velov': 60, 'traffic': 60, 'accessibility': 120, 'parkings': 3600, 'stops': 3600, 'lines': 24 * 3600, 'covoit': 24 * 3600}
     urls = {
         'traffic': "https://data.grandlyon.com/fr/datapusher/ws/rdata/tcl_sytral.tclalertetrafic_2/all.json?maxfeatures=-1&start=1",
         'accessibility': "https://data.grandlyon.com/fr/datapusher/ws/rdata/tcl_sytral.tclalerteaccessibilite/all.json?maxfeatures=-1&start=1",
@@ -967,11 +969,15 @@ def refresh_cache():
         time.sleep(5)
         now = time.time()
         for name, delay in every.items():
+            if name in ('lines', 'covoit') and not initial_done.is_set():
+                continue
             empty = cache[name] is None
             if empty:
-                if now - tried[name] < 15 or fetch_locks[name].locked():   # jeu vide : on réessaie toutes les 15 s
+                if now - tried[name] < 15 or fetch_locks[name].locked():
                     continue
             elif now - last[name] < delay:
+                continue
+            elif name in ('velov', 'parkings_tr', 'accessibility') and now - last_hit.get(name, 0) > 300:
                 continue
             tried[name] = last[name] = time.time()
             if name == 'parkings':
@@ -1019,6 +1025,22 @@ def diag():
             out[name] = {'erreur': type(e).__name__, 'ms': round((time.time() - t0) * 1000)}
     return jsonify(out)
 
+@app.route('/ping')
+def ping():
+    return 'OK'
+
+_started = False
+
+def start_background():
+    global _started
+    if _started:
+        return
+    _started = True
+    threading.Thread(target=initial_load, daemon=True).start()
+    threading.Thread(target=refresh_cache, daemon=True).start()
+    from waitress import serve
+    port = int(os.environ.get('PORT', 7860))
+    threading.Thread(target=lambda: serve(app, host='0.0.0.0', port=port, threads=4), daemon=True).start()
 
 if __name__ == '__main__':
     load_thread = threading.Thread(target=initial_load)
@@ -1030,6 +1052,7 @@ if __name__ == '__main__':
     print("\n" + "="*50)
     print("🌐 SERVEUR EN COURS D'EXÉCUTION")
     print("="*50)
+    initial_done.set()
     print("Serveur démarré sur http://127.0.0.1:5000")
     print("Endpoints disponibles:")
     print("  - /api/buses         (positions des bus) [TEMPS RÉEL]")
