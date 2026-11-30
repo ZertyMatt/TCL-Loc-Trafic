@@ -3,3 +3,5 @@ flask-cors
 requests
 python-dotenv
 tzdata
+discord.py>=2.4
+python-telegram-bot>=21
