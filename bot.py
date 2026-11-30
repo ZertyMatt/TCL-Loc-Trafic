@@ -8,10 +8,9 @@ import logging
 import time
 from datetime import datetime, timedelta
 from zoneinfo import ZoneInfo
+import tclsite
 
-import aiohttp
 import discord
-from aiohttp import web
 from discord import app_commands
 from dotenv import load_dotenv
 from telegram import (
@@ -42,14 +41,6 @@ for _name in ("httpx", "httpcore"):
 DISCORD_TOKEN = os.environ["DISCORD_TOKEN"]
 CHANNEL_ID = int(os.environ["CHANNEL_ID"])
 GUILD_ID = os.environ.get("GUILD_ID")  # optionnel, accélère la sync des slash commands en dev
-
-GRAND_LYON_USER = os.environ["GRAND_LYON_USER"]
-GRAND_LYON_PASSWORD = os.environ["GRAND_LYON_PASSWORD"]
-GRAND_LYON_URL = (
-    "https://data.grandlyon.com/fr/datapusher/ws/rdata/"
-    "tcl_sytral.tclalertetrafic_2/all.json"
-    "?maxfeatures=-1&start=1&filename=alertes-trafic-reseau-transports-commun-lyonnais-v2"
-)
 
 TZ = ZoneInfo("Europe/Paris")
 POLL_INTERVAL_SECONDS = 60
@@ -142,8 +133,10 @@ JD988 JD989 JD990 JD991 JD992 JD993 JD994 JD995 JD996 JD997 JD998 JD999
 """.split())
 
 # Client Discord minimal : pas de commandes "!", pas de cache de messages.
-intents = discord.Intents.default()
-bot = discord.Client(intents=intents, max_messages=None, chunk_guilds_at_startup=False)
+intents = discord.Intents.none()
+intents.guilds = True
+bot = discord.Client(intents=intents, max_messages=None, chunk_guilds_at_startup=False,
+                     member_cache_flags=discord.MemberCacheFlags.none())
 tree = app_commands.CommandTree(bot)
 
 
@@ -385,36 +378,13 @@ def _build_disruption_text(entry: dict, ligne: str) -> str:
     detail = _build_disruption_detail_text(entry)
     return f"🚦 **{label}**\n{detail}"
 
-
-# ---------- Récupération des perturbations Grand Lyon ----------
-
-_session: aiohttp.ClientSession | None = None  # session HTTP réutilisée (pas une par appel)
-
-
 async def _fetch_disruptions_uncached() -> list[dict]:
-    """
-    Interroge l'API Grand Lyon (dataset tcl_sytral.tclalertetrafic_2).
-    Retourne une liste de dicts. L'id est un hash du contenu stable de la
-    perturbation (pas de vrai id unique fourni par l'API) : si le contenu
-    change, l'id change aussi, ce qui déclenche un nouveau post.
-    """
-    global _session
-    if _session is None or _session.closed:
-        _session = aiohttp.ClientSession(
-            auth=aiohttp.BasicAuth(GRAND_LYON_USER, GRAND_LYON_PASSWORD),
-            timeout=aiohttp.ClientTimeout(total=20),
-        )
-
-    async with _session.get(GRAND_LYON_URL) as response:
-        response.raise_for_status()
-        payload = await response.json()
+    payload = tclsite.cache["traffic"]
+    if payload is None:
+        raise RuntimeError("trafic pas encore chargé")
 
     disruptions = []
     for entry in payload.get("values", []):
-        # ligne_cli est le SEUL champ fiable pour le code de ligne public.
-        # ligne_com peut être un code interne totalement différent et absurde
-        # (ex: C204 (client) correspond parfois à 5126 (com) côté Grand Lyon) —
-        # on ne s'y fie donc jamais, même en secours.
         ligne = (entry.get("ligne_cli") or "?").upper()
 
         stable_fields = {
@@ -422,7 +392,7 @@ async def _fetch_disruptions_uncached() -> list[dict]:
             "cause": entry.get("cause"),
             "debut": entry.get("debut"),
             "fin": entry.get("fin"),
-            "ligne": ligne,  # nom de clé volontairement indépendant du champ API
+            "ligne": ligne,
             "titre": entry.get("titre"),
             "message": entry.get("message"),
         }
@@ -1410,17 +1380,6 @@ async def tg_check_updates(app: Application) -> None:
                 _subs.pop(cid, None)  # chat inaccessible : on l'oublie
             await asyncio.sleep(0.05)
 
-
-# ---------- Mini serveur web (exigé par Render : port fourni dans la variable PORT) ----------
-
-async def _start_web() -> None:
-    app = web.Application()
-    app.router.add_get("/", lambda request: web.Response(text="OK"))
-    runner = web.AppRunner(app, access_log=None)
-    await runner.setup()
-    await web.TCPSite(runner, "0.0.0.0", int(os.environ.get("PORT", 10000))).start()
-
-
 # ---------- Démarrage (Discord + Telegram dans un seul processus) ----------
 
 _poll_task: asyncio.Task | None = None
@@ -1475,7 +1434,8 @@ async def check_all(channel: discord.TextChannel) -> None:
 
 async def main_async() -> None:
     global tg_app
-    await _start_web()
+    tclsite.start_background()
+    await asyncio.to_thread(tclsite.loaded_events['traffic'].wait, 90)
 
     if os.environ.get("TELEGRAM_TOKEN"):
         try:
@@ -1488,7 +1448,6 @@ async def main_async() -> None:
             await tg_app.updater.start_polling()
             log.info("Bot Telegram démarré")
         except Exception:
-            # ex: token invalide -> on désactive Telegram mais Discord démarre quand même
             log.exception("Telegram désactivé (Discord démarre quand même)")
             tg_app = None
 
@@ -1499,8 +1458,6 @@ async def main_async() -> None:
             await tg_app.updater.stop()
             await tg_app.stop()
             await tg_app.shutdown()
-        if _session is not None and not _session.closed:
-            await _session.close()
 
 
 if __name__ == "__main__":
