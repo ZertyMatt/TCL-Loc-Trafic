@@ -945,17 +945,19 @@ def initial_load():
     print("\n" + "="*50)
     print("📊 RÉSULTAT DU CHARGEMENT INITIAL")
     print("="*50)
+
     for name, status in initial_load_status.items():
         print(f"  {name.upper()}: {'✅ CHARGÉ' if status else '❌ ÉCHEC'}")
     print("="*50)
     trim_memory()
+    initial_done.set()          # <-- ici
     print("✅ Serveur prêt !")
     print("="*50 + "\n")
 
 # --- Fonction de rafraîchissement périodique du cache ---
 def refresh_cache():
     """Rafraîchit chaque donnée à son rythme : les Vélo'v changent vite, les arrêts presque jamais"""
-        every = {'parkings_tr': 60, 'velov': 60, 'traffic': 60, 'accessibility': 120, 'parkings': 3600, 'stops': 3600, 'lines': 24 * 3600, 'covoit': 24 * 3600}
+    every = {'parkings_tr': 60, 'velov': 60, 'traffic': 60, 'accessibility': 120, 'parkings': 3600, 'stops': 3600, 'lines': 24 * 3600, 'covoit': 24 * 3600}
     urls = {
         'traffic': "https://data.grandlyon.com/fr/datapusher/ws/rdata/tcl_sytral.tclalertetrafic_2/all.json?maxfeatures=-1&start=1",
         'accessibility': "https://data.grandlyon.com/fr/datapusher/ws/rdata/tcl_sytral.tclalerteaccessibilite/all.json?maxfeatures=-1&start=1",
@@ -1052,7 +1054,6 @@ if __name__ == '__main__':
     print("\n" + "="*50)
     print("🌐 SERVEUR EN COURS D'EXÉCUTION")
     print("="*50)
-    initial_done.set()
     print("Serveur démarré sur http://127.0.0.1:5000")
     print("Endpoints disponibles:")
     print("  - /api/buses         (positions des bus) [TEMPS RÉEL]")
