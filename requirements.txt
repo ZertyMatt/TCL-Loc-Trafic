@@ -3,5 +3,6 @@ flask-cors
 requests
 python-dotenv
 tzdata
+waitress
 discord.py>=2.4
 python-telegram-bot>=21
