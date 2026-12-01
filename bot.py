@@ -476,7 +476,11 @@ async def initialize_baseline() -> None:
 
 async def poll_loop() -> None:
     await bot.wait_until_ready()
-    channel = bot.get_channel(CHANNEL_ID) or await bot.fetch_channel(CHANNEL_ID)
+    channel = None
+    try:
+        channel = bot.get_channel(CHANNEL_ID) or await bot.fetch_channel(CHANNEL_ID)
+    except Exception:
+        log.exception("Salon Discord %s inaccessible (CHANNEL_ID / permissions)", CHANNEL_ID)
 
     await initialize_baseline()
 
@@ -488,12 +492,16 @@ async def poll_loop() -> None:
                 wake_at += timedelta(days=1)
             await asyncio.sleep((wake_at - now).total_seconds())
             continue
-
-        await check_all(channel)
+        try:
+            await check_traffic_updates(channel)
+        except Exception:
+            log.exception("Cycle Discord échoué")
         await asyncio.sleep(POLL_INTERVAL_SECONDS)
 
 
-async def check_traffic_updates(channel: discord.TextChannel) -> None:
+async def check_traffic_updates(channel) -> None:
+    if channel is None:
+        return
     try:
         disruptions = await fetch_disruptions()
     except Exception as error:
@@ -501,18 +509,20 @@ async def check_traffic_updates(channel: discord.TextChannel) -> None:
         return
 
     new = [d for d in disruptions if d["id"] not in _discord_seen]
-    # on ne garde que les perturbations encore en cours : le set ne grossit jamais
     _discord_seen.clear()
     _discord_seen.update(d["id"] for d in disruptions)
+    log.info("Discord : %d perturbations, %d nouvelles", len(disruptions), len(new))
 
     for d in new:
-        role = discord.utils.get(channel.guild.roles, name=f"TCL-{d['ligne']}")
-        mention = role.mention if role else ""
-        await channel.send(
-            f"{mention}\n{d['message']}".strip(),
-            allowed_mentions=discord.AllowedMentions(roles=True),
-        )
-
+        try:
+            role = discord.utils.get(channel.guild.roles, name=f"TCL-{d['ligne']}")
+            mention = role.mention if role else ""
+            await channel.send(
+                f"{mention}\n{d['message']}".strip(),
+                allowed_mentions=discord.AllowedMentions(roles=True),
+            )
+        except Exception:
+            log.exception("Envoi Discord échoué (ligne %s)", d["ligne"])
 
 # ---------- Slash commands ----------
 
@@ -1386,20 +1396,30 @@ _poll_task: asyncio.Task | None = None
 
 
 @bot.event
+def _poll_done(task: asyncio.Task) -> None:
+    if task.cancelled():
+        return
+    exc = task.exception()
+    if exc:
+        log.error("poll_loop arrêtée à cause d'une erreur", exc_info=exc)
+        
 async def on_ready():
     global _poll_task
-    if GUILD_ID:
-        guild = discord.Object(id=int(GUILD_ID))
-        tree.copy_global_to(guild=guild)
-        await tree.sync(guild=guild)
-    else:
-        await tree.sync()
+    try:
+        if GUILD_ID:
+            guild = discord.Object(id=int(GUILD_ID))
+            tree.copy_global_to(guild=guild)
+            await tree.sync(guild=guild)
+        else:
+            await tree.sync()
+        log.info("Connecté en tant que %s — commandes synchronisées", bot.user)
+    except Exception:
+        log.exception("Sync des commandes échouée (les alertes démarrent quand même)")
 
-    log.info("Connecté en tant que %s — commandes synchronisées", bot.user)
     # on_ready peut se redéclencher à chaque reconnexion : une seule boucle de polling
     if _poll_task is None or _poll_task.done():
         _poll_task = asyncio.create_task(poll_loop())
-
+        _poll_task.add_done_callback(_poll_done)
 
 TG_COMMANDS = [
     BotCommand("menu", "Menu à boutons"),
