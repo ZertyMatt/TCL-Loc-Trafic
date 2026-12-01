@@ -1,6 +1,6 @@
 {
-  "name": "TCL Localisation",
-  "short_name": "TCL Loc",
+  "name": "TCL Loc Trafic",
+  "short_name": "TCL Loc Trafic",
   "description": "Carte en temps réel du réseau TCL (bus, tram, métro, Vélo'v, parcs relais)",
   "start_url": "./",
   "scope": "./",
