@@ -81,3 +81,7 @@ box-shadow:var(--shadow-float)}
 /* Mode léger : on coupe le flou et l’animation en continu */
 html.lite .app-header,html.lite .leaflet-popup-content-wrapper,html.lite #line-stops-chip,html.lite .panel-toggle{-webkit-backdrop-filter:none!important;backdrop-filter:none!important}
 html.lite .app-header::after{animation:none}
+
+/* Correctifs */
+.header-tab.active{box-shadow:0 0 0 1px rgba(255,255,255,.14) inset}
+html.lite .leaflet-tile-pane{filter:none}
