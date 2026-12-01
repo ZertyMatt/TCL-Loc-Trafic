@@ -8,7 +8,7 @@ import logging
 import time
 from datetime import datetime, timedelta
 from zoneinfo import ZoneInfo
-import tclsite
+import tclloc as tclsite
 
 import discord
 from discord import app_commands
