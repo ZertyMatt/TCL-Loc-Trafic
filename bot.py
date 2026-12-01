@@ -140,7 +140,9 @@ bot = discord.Client(intents=intents, max_messages=None, chunk_guilds_at_startup
 tree = app_commands.CommandTree(bot)
 
 
-# ---------- Mise en forme des messages ----------
+# ======================================================================
+#  MISE EN FORME DES MESSAGES
+# ======================================================================
 
 # href avec guillemets doubles, simples ou sans guillemets : groupes 1/2/3 = URL, groupe 4 = libellé
 _A_TAG_RE = re.compile(
@@ -378,6 +380,11 @@ def _build_disruption_text(entry: dict, ligne: str) -> str:
     detail = _build_disruption_detail_text(entry)
     return f"🚦 **{label}**\n{detail}"
 
+
+# ======================================================================
+#  DONNÉES : perturbations (cache partagé Discord + Telegram)
+# ======================================================================
+
 async def _fetch_disruptions_uncached() -> list[dict]:
     payload = tclsite.cache["traffic"]
     if payload is None:
@@ -433,7 +440,9 @@ async def fetch_disruptions() -> list[dict]:
         return list(data)
 
 
-# ---------- Gestion des rôles d'abonnement par ligne (Discord) ----------
+# ======================================================================
+#  DISCORD : rôles, planification, alertes
+# ======================================================================
 
 async def get_or_create_line_role(guild: discord.Guild, line: str) -> discord.Role:
     role_name = f"TCL-{line}"
@@ -447,9 +456,8 @@ async def get_or_create_line_role(guild: discord.Guild, line: str) -> discord.Ro
     return role
 
 
-# ---------- Planification (grand écart nocturne) ----------
-
 def is_quiet_period(now: datetime) -> bool:
+    """Pas d'alertes la nuit (0h-5h en semaine, 2h-5h le week-end)."""
     weekday = now.weekday()  # Lundi=0 ... Dimanche=6
     if weekday in (5, 6):  # matin de samedi ou dimanche = nuit vendredi/samedi
         return 2 <= now.hour < 5
@@ -471,14 +479,44 @@ async def initialize_baseline() -> None:
         return
     _discord_seen.clear()
     _discord_seen.update(d["id"] for d in disruptions)
-    log.info("Initialisation : %d perturbations existantes ignorées (pas de spam au démarrage).", len(_discord_seen))
+    log.info("Initialisation Discord : %d perturbations existantes ignorées (pas de spam au démarrage).", len(_discord_seen))
+
+
+async def check_traffic_updates(channel) -> None:
+    """Un cycle d'alertes Discord : poste uniquement les perturbations nouvelles."""
+    if channel is None:
+        return
+    try:
+        disruptions = await fetch_disruptions()
+    except Exception as error:
+        log.warning("[fetch_disruptions] erreur : %s", error)
+        return
+
+    new = [d for d in disruptions if d["id"] not in _discord_seen]
+    # on ne garde que les perturbations encore en cours : le set ne grossit jamais
+    _discord_seen.clear()
+    _discord_seen.update(d["id"] for d in disruptions)
+    log.info("Discord : %d perturbations, %d nouvelles", len(disruptions), len(new))
+
+    for d in new:
+        try:
+            role = discord.utils.get(channel.guild.roles, name=f"TCL-{d['ligne']}")
+            mention = role.mention if role else ""
+            await channel.send(
+                f"{mention}\n{d['message']}".strip(),
+                allowed_mentions=discord.AllowedMentions(roles=True),
+            )
+        except Exception:
+            log.exception("Envoi Discord échoué (ligne %s)", d["ligne"])
 
 
 async def poll_loop() -> None:
+    """Boucle d'alertes Discord (indépendante de Telegram)."""
     await bot.wait_until_ready()
     channel = None
     try:
         channel = bot.get_channel(CHANNEL_ID) or await bot.fetch_channel(CHANNEL_ID)
+        log.info("Salon Discord des alertes : #%s", getattr(channel, "name", CHANNEL_ID))
     except Exception:
         log.exception("Salon Discord %s inaccessible (CHANNEL_ID / permissions)", CHANNEL_ID)
 
@@ -499,32 +537,9 @@ async def poll_loop() -> None:
         await asyncio.sleep(POLL_INTERVAL_SECONDS)
 
 
-async def check_traffic_updates(channel) -> None:
-    if channel is None:
-        return
-    try:
-        disruptions = await fetch_disruptions()
-    except Exception as error:
-        log.warning("[fetch_disruptions] erreur : %s", error)
-        return
-
-    new = [d for d in disruptions if d["id"] not in _discord_seen]
-    _discord_seen.clear()
-    _discord_seen.update(d["id"] for d in disruptions)
-    log.info("Discord : %d perturbations, %d nouvelles", len(disruptions), len(new))
-
-    for d in new:
-        try:
-            role = discord.utils.get(channel.guild.roles, name=f"TCL-{d['ligne']}")
-            mention = role.mention if role else ""
-            await channel.send(
-                f"{mention}\n{d['message']}".strip(),
-                allowed_mentions=discord.AllowedMentions(roles=True),
-            )
-        except Exception:
-            log.exception("Envoi Discord échoué (ligne %s)", d["ligne"])
-
-# ---------- Slash commands ----------
+# ======================================================================
+#  DISCORD : slash commands
+# ======================================================================
 
 async def line_autocomplete(interaction: discord.Interaction, current: str) -> list[app_commands.Choice[str]]:
     if not VALID_LINES:
@@ -845,7 +860,11 @@ async def lines_cmd(interaction: discord.Interaction):
 async def test_last_alert(interaction: discord.Interaction):
     await interaction.response.defer(ephemeral=True)
 
-    disruptions = await fetch_disruptions()
+    try:
+        disruptions = await fetch_disruptions()
+    except Exception as error:
+        await interaction.followup.send(f"Erreur : {error}", ephemeral=True)
+        return
     if not disruptions:
         await interaction.followup.send("Aucune perturbation trouvée.", ephemeral=True)
         return
@@ -854,17 +873,27 @@ async def test_last_alert(interaction: discord.Interaction):
     role = discord.utils.get(interaction.guild.roles, name=f"TCL-{latest['ligne']}")
     mention = role.mention if role else ""
 
-    await interaction.channel.send(
-        f"{mention}\n{latest['message']}\n-# (test manuel — dernière mise à jour : {latest['last_update']})".strip(),
-        allowed_mentions=discord.AllowedMentions(roles=True),
-    )
+    try:
+        await interaction.channel.send(
+            f"{mention}\n{latest['message']}\n-# (test manuel — dernière mise à jour : {latest['last_update']})".strip(),
+            allowed_mentions=discord.AllowedMentions(roles=True),
+        )
+    except Exception as error:
+        log.exception("test_last_alert : envoi impossible")
+        await interaction.followup.send(f"Envoi impossible (permissions du bot ?) : {error}", ephemeral=True)
+        return
     await interaction.followup.send("Message de test envoyé ✅", ephemeral=True)
 
 
 # ======================================================================
 #  TELEGRAM (@tcl_info_trafic_bot) — même processus, mêmes données Grand Lyon
-#  Variables : TELEGRAM_TOKEN (obligatoire pour activer), TELEGRAM_CHANNEL_ID (optionnel,
-#  reçoit toutes les alertes). Sans TELEGRAM_TOKEN, seul Discord démarre.
+#  Variables :
+#    TELEGRAM_TOKEN       (obligatoire pour activer Telegram)
+#    TELEGRAM_CHANNEL_ID  (optionnel : canal/chat qui reçoit TOUTES les alertes)
+#    TELEGRAM_CHAT_IDS    (optionnel : ids de chats, séparés par des virgules, dont les
+#                          abonnements sont rechargés au démarrage — sinon un chat n'est
+#                          relu qu'à sa première interaction après un redémarrage)
+#  Sans TELEGRAM_TOKEN, seul Discord démarre.
 # ======================================================================
 
 TG_MAX_LEN = 3500  # < 4096 (limite Telegram), marge pour le balisage HTML
@@ -877,8 +906,8 @@ _tg_seen: set[str] = set()  # perturbations déjà envoyées (mémoire uniquemen
 # ---------- Abonnements : en mémoire + message épinglé DANS la conversation ----------
 # Chaque chat (privé ou groupe) garde ses propres abonnements dans un message épinglé
 # "🔔 Abonnements TCL : C1, T2". Aucun canal/groupe de stockage séparé.
-# Au démarrage, un chat est relu à sa première interaction (commande ou bouton) :
-# Telegram ne permet pas de lister les chats d'un bot.
+# Telegram ne permet pas de lister les chats d'un bot : un chat est relu au démarrage
+# s'il figure dans TELEGRAM_CHAT_IDS, sinon à sa première interaction.
 # Dans un groupe, le bot doit pouvoir épingler des messages.
 
 SUBS_HEADER = "🔔 Abonnements TCL :"
@@ -920,13 +949,15 @@ async def tg_load_chat(bot_, chat_id: int) -> None:
     _loaded.add(chat_id)
     try:
         pinned = (await bot_.get_chat(chat_id)).pinned_message
-    except TelegramError:
+    except TelegramError as error:
+        log.warning("Relecture des abonnements impossible pour %s : %s", chat_id, error)
         return
     subs = _parse_subs(pinned.text) if pinned else None
     if subs is not None:
         _pin_ids[chat_id] = pinned.message_id
         if chat_id not in _subs and subs:
             _subs[chat_id] = sorted(set(subs), key=_natural_sort_key)
+            log.info("Abonnements rechargés pour %s : %s", chat_id, ", ".join(_subs[chat_id]))
 
 
 async def _tg_save_chat(bot_, chat_id: int) -> None:
@@ -1348,7 +1379,7 @@ async def on_button(update: Update, context: ContextTypes.DEFAULT_TYPE):
         return  # bouton d'un ancien format : on ignore
 
 
-# ---------- Alertes automatiques ----------
+# ---------- Alertes automatiques Telegram ----------
 
 def _channel_id():
     raw = os.environ.get("TELEGRAM_CHANNEL_ID", "").strip()
@@ -1370,6 +1401,7 @@ async def tg_initialize_baseline() -> None:
 
 
 async def tg_check_updates(app: Application) -> None:
+    """Un cycle d'alertes Telegram : envoie les perturbations nouvelles aux abonnés."""
     try:
         disruptions = await fetch_disruptions()
     except Exception as error:
@@ -1380,46 +1412,34 @@ async def tg_check_updates(app: Application) -> None:
     _tg_seen.clear()
     _tg_seen.update(d["id"] for d in disruptions)  # purge : seulement les perturbations en cours
     canal = _channel_id()
+    log.info("Telegram : %d perturbations, %d nouvelles (%d chats abonnés)", len(disruptions), len(new), len(_subs))
 
     for d in new:
         cibles = {cid for cid, lignes in _subs.items() if d["ligne"] in lignes}
         if canal is not None:
             cibles.add(canal)
         for cid in cibles:
-            if not await tg_send(app.bot, cid, d["message"]):
+            try:
+                ok = await tg_send(app.bot, cid, d["message"])
+            except Exception:
+                log.exception("Envoi Telegram échoué vers %s", cid)
+                continue
+            if not ok and cid in _subs:
+                log.warning("Chat Telegram %s inaccessible : abonnements oubliés", cid)
                 _subs.pop(cid, None)  # chat inaccessible : on l'oublie
             await asyncio.sleep(0.05)
 
-# ---------- Démarrage (Discord + Telegram dans un seul processus) ----------
 
-_poll_task: asyncio.Task | None = None
+async def tg_poll_loop() -> None:
+    """Boucle d'alertes Telegram (indépendante de Discord)."""
+    while True:
+        if tg_app is not None and not is_quiet_period(datetime.now(TZ)):
+            try:
+                await tg_check_updates(tg_app)
+            except Exception:
+                log.exception("Cycle Telegram échoué")
+        await asyncio.sleep(POLL_INTERVAL_SECONDS)
 
-
-@bot.event
-def _poll_done(task: asyncio.Task) -> None:
-    if task.cancelled():
-        return
-    exc = task.exception()
-    if exc:
-        log.error("poll_loop arrêtée à cause d'une erreur", exc_info=exc)
-        
-async def on_ready():
-    global _poll_task
-    try:
-        if GUILD_ID:
-            guild = discord.Object(id=int(GUILD_ID))
-            tree.copy_global_to(guild=guild)
-            await tree.sync(guild=guild)
-        else:
-            await tree.sync()
-        log.info("Connecté en tant que %s — commandes synchronisées", bot.user)
-    except Exception:
-        log.exception("Sync des commandes échouée (les alertes démarrent quand même)")
-
-    # on_ready peut se redéclencher à chaque reconnexion : une seule boucle de polling
-    if _poll_task is None or _poll_task.done():
-        _poll_task = asyncio.create_task(poll_loop())
-        _poll_task.add_done_callback(_poll_done)
 
 TG_COMMANDS = [
     BotCommand("menu", "Menu à boutons"),
@@ -1442,34 +1462,78 @@ def build_tg_app() -> Application:
     return app
 
 
-async def check_all(channel: discord.TextChannel) -> None:
-    """Un cycle d'alertes : Telegram puis Discord (même réponse Grand Lyon via le cache)."""
-    if tg_app is not None:
-        try:
-            await tg_check_updates(tg_app)
-        except Exception:
-            log.exception("Erreur côté Telegram (Discord non affecté)")
-    await check_traffic_updates(channel)
+# ======================================================================
+#  DÉMARRAGE (Discord + Telegram dans un seul processus)
+# ======================================================================
+
+_poll_task: asyncio.Task | None = None
+
+
+def _poll_done(task: asyncio.Task) -> None:
+    """Callback : écrit dans les logs la raison pour laquelle poll_loop s'est arrêtée."""
+    if task.cancelled():
+        return
+    exc = task.exception()
+    if exc:
+        log.error("poll_loop arrêtée à cause d'une erreur", exc_info=exc)
+
+
+@bot.event
+async def on_ready():
+    global _poll_task
+    try:
+        if GUILD_ID:
+            guild = discord.Object(id=int(GUILD_ID))
+            tree.copy_global_to(guild=guild)
+            await tree.sync(guild=guild)
+        else:
+            await tree.sync()
+        log.info("Connecté en tant que %s — commandes synchronisées", bot.user)
+    except Exception:
+        log.exception("Sync des commandes échouée (les alertes démarrent quand même)")
+
+    # on_ready peut se redéclencher à chaque reconnexion : une seule boucle de polling
+    if _poll_task is None or _poll_task.done():
+        _poll_task = asyncio.create_task(poll_loop())
+        _poll_task.add_done_callback(_poll_done)
+
+
+async def start_telegram() -> None:
+    """Démarre Telegram si TELEGRAM_TOKEN est défini. Une erreur ici ne bloque pas Discord."""
+    global tg_app
+    if not os.environ.get("TELEGRAM_TOKEN"):
+        log.info("TELEGRAM_TOKEN absent : Telegram désactivé")
+        return
+    try:
+        tg_app = build_tg_app()
+        await tg_app.initialize()
+        await tg_app.bot.set_my_commands(TG_COMMANDS)
+        tg_app.bot_data["storage_task"] = asyncio.create_task(tg_storage_worker(tg_app.bot))
+
+        # Recharge les abonnements des chats connus (sinon ils ne reviennent qu'à leur
+        # première interaction après un redémarrage, et personne ne reçoit d'alerte entre-temps)
+        for raw in os.environ.get("TELEGRAM_CHAT_IDS", "").split(","):
+            raw = raw.strip()
+            if raw.lstrip("-").isdigit():
+                await tg_load_chat(tg_app.bot, int(raw))
+
+        await tg_initialize_baseline()
+        await tg_app.start()
+        await tg_app.updater.start_polling()
+        tg_app.bot_data["poll_task"] = asyncio.create_task(tg_poll_loop())
+        log.info("Bot Telegram démarré")
+    except Exception:
+        log.exception("Telegram désactivé (Discord démarre quand même)")
+        tg_app = None
 
 
 async def main_async() -> None:
-    global tg_app
     tclsite.start_background()
     await asyncio.to_thread(tclsite.loaded_events['traffic'].wait, 90)
+    if tclsite.cache["traffic"] is None:
+        log.warning("Données trafic toujours indisponibles après 90 s (accès Grand Lyon ? voir /api/diag)")
 
-    if os.environ.get("TELEGRAM_TOKEN"):
-        try:
-            tg_app = build_tg_app()
-            await tg_app.initialize()
-            await tg_app.bot.set_my_commands(TG_COMMANDS)
-            tg_app.bot_data["storage_task"] = asyncio.create_task(tg_storage_worker(tg_app.bot))
-            await tg_initialize_baseline()
-            await tg_app.start()
-            await tg_app.updater.start_polling()
-            log.info("Bot Telegram démarré")
-        except Exception:
-            log.exception("Telegram désactivé (Discord démarre quand même)")
-            tg_app = None
+    await start_telegram()
 
     try:
         await bot.start(DISCORD_TOKEN)
