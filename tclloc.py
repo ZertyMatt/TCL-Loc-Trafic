@@ -21,6 +21,7 @@ import threading
 import time
 import gc
 import ctypes
+import sys
 import tracemalloc
 from dotenv import load_dotenv
 
@@ -112,7 +113,7 @@ class measure:
 def snapshot():
     s = _read_status()
     return {'t': round(time.time() - _T_START), 'rss': round(s.get('VmRSS', 0), 1), 'hwm': round(s.get('VmHWM', 0), 1),
-            'threads': threading.active_count()}
+            'threads': threading.active_count(), 'py_blocs': sys.getallocatedblocks()}
 
 def cache_sizes():
     """Taille approximative de ce qu'on garde en mémoire (octets compressés pour ce qui est packé, nombre d'éléments sinon)."""
@@ -135,8 +136,11 @@ def cache_sizes():
 
 _monitor_started = False
 
+MEM_SOFT = int(os.environ.get('MEM_SOFT', '380'))   # au-dessus : nettoyage forcé
+MEM_HARD = int(os.environ.get('MEM_HARD', '450'))   # encore au-dessus après nettoyage : redémarrage propre
+
 def mem_monitor():
-    """Relevé périodique : montre si la mémoire monte avec le temps (fuite) ou si elle ne fait que des pics."""
+    """Relevé périodique + garde-fou : évite que Render tue le service brutalement."""
     global _monitor_started
     if _monitor_started:
         return
@@ -145,8 +149,16 @@ def mem_monitor():
         time.sleep(MEM_EVERY)
         snap = snapshot()
         mem_history.append(snap)
-        print(f"📈 RSS={snap['rss']} Mo | pic={snap['hwm']} Mo | threads={snap['threads']} | "
-              f"packé={cache_sizes().get('packed_gzip_Mo')}", flush=True)
+        print(f"📈 RSS={snap['rss']} Mo | pic={snap['hwm']} Mo | blocs Python={snap['py_blocs']} | "
+              f"threads={snap['threads']}", flush=True)
+        if snap['rss'] > MEM_SOFT:
+            trim_memory()
+            apres = rss_mb()
+            print(f"⚠ RSS {snap['rss']} Mo > {MEM_SOFT} : nettoyage forcé → {apres:.0f} Mo", flush=True)
+            if apres > MEM_HARD:
+                print(f"⛔ RSS {apres:.0f} Mo > {MEM_HARD} après nettoyage : redémarrage propre", flush=True)
+                time.sleep(1)
+                os._exit(1)   # Render relance le processus tout de suite
 
 mem_mark('démarrage (après imports)')
 
@@ -611,7 +623,7 @@ def clean_dest(text):
     t = str(text or '').split('/')[-1].strip()
     return re.sub(r"^En Covoit['’] ?Lignes\s*-\s*", '', t).strip()
 
-def read_gtfs_covoit(arrets):
+def read_gtfs_covoit(arrets, need_keys=None):
     """GTFS théorique : horaires par arrêt GTFS, formes (shapes) et séquence d'arrêts par ligne.
     Le numéro de ligne vient du nom de la route, sinon (ou s'il ne colle pas) des arrêts En Covoit' voisins de ses arrêts."""
     mem_mark("GTFS : début")
@@ -730,26 +742,34 @@ def read_gtfs_covoit(arrets):
     print(f"   GTFS : {len(groups)} groupes d'horaires", flush=True)
     mem_mark("GTFS : horaires groupés")
 
-    shape_pts = {}
-    for sp in rows('shapes.txt'):
-        try:
-            shape_pts.setdefault(sp['shape_id'], []).append((int(float(sp['shape_pt_sequence'])), round(float(sp['shape_pt_lat']), 5), round(float(sp['shape_pt_lon']), 5)))
-        except (ValueError, KeyError):
-            pass
-    shapes, seen = {}, set()
-    for tid, trip in trips.items():
-        key, sid = route_key.get(trip.get('route_id')), trip.get('shape_id')
-        if key and sid in shape_pts and (key, sid) not in seen:
-            seen.add((key, sid))
-            shapes.setdefault(key, []).append([[a, b] for _, a, b in sorted(shape_pts[sid])])
-
-    seq = {}   # repli : la plus longue suite d'arrêts d'un trajet de la ligne, à défaut de formes
-    for tid, items in trip_stops.items():
-        key = route_key.get(trips[tid].get('route_id'))
-        pts = [[float(stops[sid]['stop_lat']), float(stops[sid]['stop_lon'])] for _, sid in sorted(items) if sid in stops]
-        if key and len(pts) > len(seq.get(key, [])):
-            seq[key] = pts
-    print(f"    GTFS : formes pour {sorted(shapes)} | suites d'arrêts pour {sorted(seq)}")
+    # Formes et suites d'arrêts : seulement pour les lignes sans tracé WFS (sinon elles seraient jetées)
+    shapes, seq = {}, {}
+    if need_keys is None or need_keys:
+        wanted = {}   # shape_id -> ligne
+        for tid, trip in trips.items():
+            key, sid = route_key.get(trip.get('route_id')), trip.get('shape_id')
+            if key and sid and (need_keys is None or key in need_keys):
+                wanted[sid] = key
+        shape_pts = {}
+        for sp in rows('shapes.txt'):
+            sid = sp.get('shape_id')
+            if sid not in wanted:
+                continue   # on ne garde que les points utiles
+            try:
+                shape_pts.setdefault(sid, []).append((int(float(sp['shape_pt_sequence'])), round(float(sp['shape_pt_lat']), 5), round(float(sp['shape_pt_lon']), 5)))
+            except (ValueError, KeyError):
+                pass
+        for sid, pts in shape_pts.items():
+            shapes.setdefault(wanted[sid], []).append([[a, b] for _, a, b in sorted(pts)])
+        del shape_pts, wanted
+        for tid, items in trip_stops.items():   # repli : la plus longue suite d'arrêts d'un trajet
+            key = route_key.get(trips[tid].get('route_id'))
+            if not key or (need_keys is not None and key not in need_keys):
+                continue
+            pts = [[float(stops[sid]['stop_lat']), float(stops[sid]['stop_lon'])] for _, sid in sorted(items) if sid in stops]
+            if len(pts) > len(seq.get(key, [])):
+                seq[key] = pts
+    print(f"    GTFS : formes pour {sorted(shapes)} | suites d'arrêts pour {sorted(seq)} (lignes à compléter : {sorted(need_keys) if need_keys is not None else 'toutes'})")
     mem_mark("GTFS : formes lues (fin de lecture)")
     return {'times': times, 'stops': stops, 'shapes': shapes, 'seq': seq, 'near': near}
 
@@ -805,7 +825,8 @@ def fetch_covoit():
             # 2) GTFS : horaires théoriques + tracés de repli
             try:
                 with measure("covoit : GTFS (lecture)"):
-                    g = read_gtfs_covoit(stops)
+                    need = {k for k, ln in lines.items() if not ln['g']}   # lignes que le WFS n'a pas tracées
+                    g = read_gtfs_covoit(stops, need)
                 with measure("covoit : GTFS (fusion avec arrêts)"):
                     for key, polys in g['shapes'].items():
                         ln = line_for(key)
