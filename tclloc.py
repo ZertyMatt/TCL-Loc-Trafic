@@ -351,6 +351,16 @@ def _pr_first(d, keys):
             return d[k]
     return None
 
+def _pr_obsolete(maj, max_min=30):
+    """True si la mesure date de plus de max_min minutes (capteur probablement figé)."""
+    try:
+        t = datetime.fromisoformat(str(maj))
+        if t.tzinfo is None:
+            t = t.replace(tzinfo=PARIS_TZ) if PARIS_TZ else t.astimezone()
+        return (datetime.now(t.tzinfo) - t).total_seconds() > max_min * 60
+    except (ValueError, TypeError):
+        return False
+
 def clean_parking_tr(v):
     d = {str(k).lower(): x for k, x in v.items()}
     cap = _pr_num(_pr_first(d, ('capacite', 'capacity', 'nb_places', 'places')))
@@ -359,15 +369,16 @@ def clean_parking_tr(v):
         occ = _pr_num(_pr_first(d, PR_OCCUPEES_KEYS))
         if occ is not None:
             libres = max(cap - occ, 0)
+        maj = d.get('last_update') or d.get('last_update_fme') or d.get('derniere_maj')
     return {
         'id': None if d.get('id') is None else str(d.get('id')),
         'nom': d.get('nom') or d.get('libelle'),
         'capacite': cap,
         'libres': libres,
         'etat': _pr_first(d, PR_ETAT_KEYS),
-        'maj': d.get('last_update') or d.get('last_update_fme') or d.get('derniere_maj'),   # last_update = heure réelle de la mesure (last_update_fme = heure du transfert)
+        'maj': maj,
+        'obsolete': _pr_obsolete(maj),
     }
-
 def slim_item(v, keep):
     """Garde les champs utiles ; pour les Vélo'v, extrait aussi le détail mécaniques / électriques."""
     out = {k: v[k] for k in keep if k in v}
