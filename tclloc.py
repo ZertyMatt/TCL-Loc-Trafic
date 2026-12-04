@@ -9,7 +9,8 @@ import io
 import csv
 import zipfile
 import unicodedata
-from collections import Counter
+from collections import Counter, deque
+from contextlib import nullcontext
 from datetime import datetime
 try:
     from zoneinfo import ZoneInfo
@@ -20,9 +21,134 @@ import threading
 import time
 import gc
 import ctypes
+import tracemalloc
 from dotenv import load_dotenv
 
 load_dotenv()  # Charge automatiquement le fichier .env
+
+# ======================================================================
+#  MESURE DE LA MÉMOIRE
+#  Variables d'environnement (toutes optionnelles) :
+#    MEASURE_SERIAL=1  chargement initial l'un après l'autre (attribution propre de la mémoire à chaque jeu)
+#    MEM_TRACE=1       active tracemalloc (précis mais ralentit et ajoute ~20-30 % de mémoire : à n'utiliser que pour enquêter)
+#    MEM_EVERY=30      secondes entre deux relevés automatiques
+#    MEM_KEY=secret    si défini, /api/mem exige ?key=secret
+#  Lecture : logs "📏" (par chargement), "📈" (relevé périodique), et /api/mem
+# ======================================================================
+MEM_EVERY = int(os.environ.get('MEM_EVERY', '30'))
+MEASURE_SERIAL = os.environ.get('MEASURE_SERIAL') == '1'
+if os.environ.get('MEM_TRACE') == '1':
+    tracemalloc.start(8)
+
+mem_records = deque(maxlen=300)    # un enregistrement par chargement / repère
+mem_history = deque(maxlen=720)    # un relevé toutes les MEM_EVERY secondes (6 h à 30 s)
+_T_START = time.time()
+
+def _read_status():
+    """RSS actuel et pic (VmHWM) du processus, en Mo. Linux (Render) ; repli approximatif ailleurs."""
+    out = {}
+    try:
+        with open('/proc/self/status') as f:
+            for line in f:
+                if line.startswith(('VmRSS', 'VmHWM')):
+                    k, v = line.split(':')
+                    out[k] = int(v.split()[0]) / 1024
+        return out
+    except Exception:
+        pass
+    try:
+        import resource
+        ru = resource.getrusage(resource.RUSAGE_SELF).ru_maxrss   # Ko sous Linux, octets sous macOS
+        mb = ru / 1024 if os.uname().sysname != 'Darwin' else ru / 1048576
+        return {'VmRSS': mb, 'VmHWM': mb}
+    except Exception:
+        return {'VmRSS': 0.0, 'VmHWM': 0.0}
+
+def rss_mb():
+    return _read_status().get('VmRSS', 0.0)
+
+def mem_mark(label):
+    """Repère instantané : écrit la mémoire actuelle dans les logs."""
+    s = _read_status()
+    rec = {'type': 'mark', 'label': label, 't': round(time.time() - _T_START, 1),
+           'rss': round(s.get('VmRSS', 0), 1), 'hwm': round(s.get('VmHWM', 0), 1)}
+    mem_records.append(rec)
+    print(f"📍 {label}: RSS={rec['rss']} Mo | pic du processus={rec['hwm']} Mo", flush=True)
+    return rec
+
+class measure:
+    """Mesure un bloc : RSS avant / après, PIC réel pendant le bloc (échantillonné toutes les 50 ms) et durée.
+    Usage : with measure("fetch stops"): ...
+    Attention : la mémoire est celle du processus entier ; si d'autres threads chargent en même temps,
+    le delta est pollué (voir MEASURE_SERIAL=1)."""
+    def __init__(self, label):
+        self.label = label
+    def __enter__(self):
+        self.t0 = time.time()
+        self.r0 = rss_mb()
+        self.peak = self.r0
+        self._stop = threading.Event()
+        def run():
+            while not self._stop.wait(0.05):
+                self.peak = max(self.peak, rss_mb())
+        self._th = threading.Thread(target=run, daemon=True)
+        self._th.start()
+        return self
+    def __exit__(self, exc_type, exc, tb):
+        self._stop.set()
+        self._th.join(1)
+        r1 = rss_mb()
+        self.peak = max(self.peak, r1)
+        rec = {'type': 'measure', 'label': self.label, 't': round(time.time() - _T_START, 1),
+               'avant': round(self.r0, 1), 'apres': round(r1, 1), 'pic_bloc': round(self.peak, 1),
+               'surcout_pic': round(self.peak - self.r0, 1), 'reste': round(r1 - self.r0, 1),
+               'duree_s': round(time.time() - self.t0, 2), 'erreur': bool(exc_type)}
+        mem_records.append(rec)
+        print(f"📏 {self.label}: {rec['avant']}→{rec['apres']} Mo (reste {rec['reste']:+}) | "
+              f"pic dans le bloc {rec['pic_bloc']} Mo (+{rec['surcout_pic']}) | {rec['duree_s']} s"
+              + (" | ERREUR" if exc_type else ""), flush=True)
+        return False
+
+def snapshot():
+    s = _read_status()
+    return {'t': round(time.time() - _T_START), 'rss': round(s.get('VmRSS', 0), 1), 'hwm': round(s.get('VmHWM', 0), 1),
+            'threads': threading.active_count()}
+
+def cache_sizes():
+    """Taille approximative de ce qu'on garde en mémoire (octets compressés pour ce qui est packé, nombre d'éléments sinon)."""
+    out = {}
+    try:
+        out['packed_gzip_Mo'] = {k: round(len(e[1]) / 1e6, 2) for k, e in _packed.items()}
+        out['lines_gzip_Mo'] = round(sum(len(b) for b in lines_bytes.values()) / 1e6, 2)
+        out['lines_nb'] = len(lines_bytes)
+        for k in ('stops', 'velov', 'traffic', 'accessibility', 'parkings_tr'):
+            d = cache.get(k)
+            out[k + '_nb'] = len(d.get('values', [])) if isinstance(d, dict) else None
+        out['parkings_nb'] = len(cache['parkings']) if cache.get('parkings') else None
+        cv = cache.get('covoit')
+        out['covoit'] = {'stops': len(cv['stops']), 'lines': len(cv['lines'])} if cv else None
+        bs = passages.get('by_stop')
+        out['passages'] = {'arrets': len(bs), 'passages': sum(len(v) for v in bs.values())} if bs else None
+    except Exception as e:
+        out['erreur'] = str(e)
+    return out
+
+_monitor_started = False
+
+def mem_monitor():
+    """Relevé périodique : montre si la mémoire monte avec le temps (fuite) ou si elle ne fait que des pics."""
+    global _monitor_started
+    if _monitor_started:
+        return
+    _monitor_started = True
+    while True:
+        time.sleep(MEM_EVERY)
+        snap = snapshot()
+        mem_history.append(snap)
+        print(f"📈 RSS={snap['rss']} Mo | pic={snap['hwm']} Mo | threads={snap['threads']} | "
+              f"packé={cache_sizes().get('packed_gzip_Mo')}", flush=True)
+
+mem_mark('démarrage (après imports)')
 
 app = Flask(__name__)
 CORS(app)
@@ -84,10 +210,14 @@ _packed = {}
 def fast_json(key, data):
     entry = _packed.get(key)
     if entry is None or entry[0] is not data:
-        raw = json.dumps(data, ensure_ascii=False, separators=(',', ':')).encode('utf-8')
-        entry = (data, gzip.compress(raw, 5))
-        del raw
-        _packed[key] = entry
+        # les bus sont reconstruits toutes les 5 s : on ne les mesure pas (trop de bruit)
+        with (measure(f"pack {key}") if key != 'buses' else nullcontext()):
+            raw = json.dumps(data, ensure_ascii=False, separators=(',', ':')).encode('utf-8')
+            entry = (data, gzip.compress(raw, 5))
+            if key != 'buses':
+                print(f"   pack {key}: JSON brut {len(raw) / 1e6:.2f} Mo → gzip {len(entry[1]) / 1e6:.2f} Mo", flush=True)
+            del raw
+            _packed[key] = entry
     use_gzip = 'gzip' in request.headers.get('Accept-Encoding', '')
     resp = Response(entry[1] if use_gzip else gzip.decompress(entry[1]), mimetype='application/json')
     if use_gzip:
@@ -179,6 +309,7 @@ def get_json_retry(name, url, timeout=TIMEOUT_DATA, tries=None):
         try:
             r = http.get(url, timeout=timeout)
             if r.status_code == 200:
+                print(f"   ↓ {name}: {len(r.content) / 1e6:.2f} Mo reçus (RSS={rss_mb():.0f} Mo)", flush=True)
                 return r.json()
             print(f"✗ Erreur {name}: HTTP {r.status_code} (essai {attempt}/{n})")
         except Exception as e:
@@ -241,20 +372,21 @@ def fetch_with_cache(endpoint_name, url, fetch_func=None):
         return False
     try:
         print(f"Chargement de {endpoint_name}...")
-        data = get_json_retry(endpoint_name, url)
-        if data is None:
-            return False   # on garde l'ancien cache s'il y en a un
-        if endpoint_name == 'parkings_tr' and isinstance(data, dict) and isinstance(data.get('values'), list):
-            if cache['parkings_tr'] is None and data['values']:
-                print("ℹ parcs relais temps réel — champs reçus :", sorted(data['values'][0].keys()))
-            data['values'] = [clean_parking_tr(v) for v in data['values']]
-        keep = KEEP_FIELDS.get(endpoint_name)
-        if keep and isinstance(data, dict) and isinstance(data.get('values'), list):
-            data['values'] = [slim_item(v, keep) for v in data['values']]
-        cache[endpoint_name] = data
-        cache['last_update'][endpoint_name] = time.time()
-        initial_load_status[endpoint_name] = True
-        loaded_events[endpoint_name].set()
+        with measure(f"fetch {endpoint_name}"):
+            data = get_json_retry(endpoint_name, url)
+            if data is None:
+                return False   # on garde l'ancien cache s'il y en a un
+            if endpoint_name == 'parkings_tr' and isinstance(data, dict) and isinstance(data.get('values'), list):
+                if cache['parkings_tr'] is None and data['values']:
+                    print("ℹ parcs relais temps réel — champs reçus :", sorted(data['values'][0].keys()))
+                data['values'] = [clean_parking_tr(v) for v in data['values']]
+            keep = KEEP_FIELDS.get(endpoint_name)
+            if keep and isinstance(data, dict) and isinstance(data.get('values'), list):
+                data['values'] = [slim_item(v, keep) for v in data['values']]
+            cache[endpoint_name] = data
+            cache['last_update'][endpoint_name] = time.time()
+            initial_load_status[endpoint_name] = True
+            loaded_events[endpoint_name].set()
         print(f"✓ {endpoint_name} chargé avec succès")
         return True
     finally:
@@ -270,42 +402,43 @@ def fetch_parkings():
     if not fetch_locks['parkings'].acquire(blocking=False):
         return None
     try:
-        raw_geo = get_json_retry('parkings', url_geo, (5, 30))
-        if raw_geo is None:
-            return None
-        parkings = []
+        with measure("fetch parkings"):
+            raw_geo = get_json_retry('parkings', url_geo, (5, 30))
+            if raw_geo is None:
+                return None
+            parkings = []
 
-        for feature in raw_geo.get('features', []):
-            props = feature.get('properties', {})
-            coords = feature.get('geometry', {}).get('coordinates', [])
+            for feature in raw_geo.get('features', []):
+                props = feature.get('properties', {})
+                coords = feature.get('geometry', {}).get('coordinates', [])
 
-            if coords and isinstance(coords[0], list):
-                coords = coords[0]
+                if coords and isinstance(coords[0], list):
+                    coords = coords[0]
 
-            if len(coords) < 2:
-                continue
+                if len(coords) < 2:
+                    continue
 
-            lon, lat = coords[0], coords[1]
+                lon, lat = coords[0], coords[1]
 
-            if not (45.0 < lat < 46.5 and 4.0 < lon < 6.0):
-                continue
+                if not (45.0 < lat < 46.5 and 4.0 < lon < 6.0):
+                    continue
 
-            parkings.append({
-                "id": props.get('id'),
-                "nom": props.get('nom') or props.get('libelle') or "P+R",
-                "capacite": props.get('capacite') or "?",
-                "place_handi": props.get('place_handi') or 0,
-                "horaires": props.get('horaires') or "Horaires non disponibles",
-                "p_surv": props.get('p_surv', False),
-                "lat": lat,
-                "lon": lon,
-                "last_update": props.get('last_update')
-            })
+                parkings.append({
+                    "id": props.get('id'),
+                    "nom": props.get('nom') or props.get('libelle') or "P+R",
+                    "capacite": props.get('capacite') or "?",
+                    "place_handi": props.get('place_handi') or 0,
+                    "horaires": props.get('horaires') or "Horaires non disponibles",
+                    "p_surv": props.get('p_surv', False),
+                    "lat": lat,
+                    "lon": lon,
+                    "last_update": props.get('last_update')
+                })
 
-        cache['parkings'] = parkings
-        cache['last_update']['parkings'] = time.time()
-        initial_load_status['parkings'] = True
-        loaded_events['parkings'].set()
+            cache['parkings'] = parkings
+            cache['last_update']['parkings'] = time.time()
+            initial_load_status['parkings'] = True
+            loaded_events['parkings'].set()
         print(f"✓ {len(parkings)} parkings chargés")
         return parkings
     except Exception as e:
@@ -342,50 +475,55 @@ lines_data_lock = threading.Lock()
 
 def load_line_family(kind, meta_name, wfs_name):
     """Charge une famille (bus, tram, métro) et la publie tout de suite, sans attendre les autres."""
-    geo = get_json_retry(f'lines-{kind}',
-        "https://data.grandlyon.com/geoserver/sytral/ows?SERVICE=WFS&VERSION=2.0.0&request=GetFeature"
-        f"&typename=sytral:tcl_sytral.{wfs_name}&outputFormat=application/json&SRSNAME=EPSG:4171",
-        (5, 180))
-    if geo is None:
-        print(f"✗ tracés {kind} indisponibles")
-        return
-    meta = get_json_retry(f'lines-{kind}-meta',
-        f"https://data.grandlyon.com/fr/datapusher/ws/rdata/tcl_sytral.{meta_name}/all.json?maxfeatures=-1&start=1")
-    info = {}
-    for v in (meta or {}).get('values', []):
-        info[v.get('code_trace')] = v
-    local = {}
-    for f in geo.get('features', []):
-        props = f.get('properties') or {}
-        code = props.get('code_trace')
-        m = info.get(code, {})
-        ligne = props.get('ligne') or m.get('ligne')
-        pts = flatten_line(f.get('geometry'))
-        if not ligne or len(pts) < 2:
-            continue
-        local.setdefault(str(ligne).upper(), []).append({
-            't': code,
-            's': SENS_CODE.get(str(m.get('sens', '')).lower()),   # A = aller, R = retour (None si inconnu)
-            'o': m.get('origine'),
-            'd': m.get('destination'),
-            'c': m.get('couleur_hex'),
-            'k': props.get('type_trace') or m.get('type_trace'),
-            'g': pts,
-        })
-    if not local:
-        print(f"✗ tracés {kind} : aucune géométrie exploitable")
-        return
-    packed = {ligne: gzip.compress(json.dumps({"values": traces}, ensure_ascii=False, separators=(',', ':')).encode('utf-8'), 6)
-              for ligne, traces in local.items()}
-    del geo, meta, info, local   # gros objets : libérés tout de suite
-    with lines_data_lock:
-        lines_bytes.update(packed)
-        cache['lines'] = dict(lines_bytes)
-        cache['last_update']['lines'] = time.time()
-        initial_load_status['lines'] = True
-        loaded_events['lines'].set()
-    print(f"✓ tracés {kind} chargés ({len(packed)} lignes)")
-    trim_memory()
+    with measure(f"lines/{kind} (total)"):
+        with measure(f"lines/{kind} téléchargement WFS + parse"):
+            geo = get_json_retry(f'lines-{kind}',
+                "https://data.grandlyon.com/geoserver/sytral/ows?SERVICE=WFS&VERSION=2.0.0&request=GetFeature"
+                f"&typename=sytral:tcl_sytral.{wfs_name}&outputFormat=application/json&SRSNAME=EPSG:4171",
+                (5, 180))
+        if geo is None:
+            print(f"✗ tracés {kind} indisponibles")
+            return
+        with measure(f"lines/{kind} métadonnées"):
+            meta = get_json_retry(f'lines-{kind}-meta',
+                f"https://data.grandlyon.com/fr/datapusher/ws/rdata/tcl_sytral.{meta_name}/all.json?maxfeatures=-1&start=1")
+        with measure(f"lines/{kind} transformation + gzip"):
+            info = {}
+            for v in (meta or {}).get('values', []):
+                info[v.get('code_trace')] = v
+            local = {}
+            for f in geo.get('features', []):
+                props = f.get('properties') or {}
+                code = props.get('code_trace')
+                m = info.get(code, {})
+                ligne = props.get('ligne') or m.get('ligne')
+                pts = flatten_line(f.get('geometry'))
+                if not ligne or len(pts) < 2:
+                    continue
+                local.setdefault(str(ligne).upper(), []).append({
+                    't': code,
+                    's': SENS_CODE.get(str(m.get('sens', '')).lower()),   # A = aller, R = retour (None si inconnu)
+                    'o': m.get('origine'),
+                    'd': m.get('destination'),
+                    'c': m.get('couleur_hex'),
+                    'k': props.get('type_trace') or m.get('type_trace'),
+                    'g': pts,
+                })
+            if not local:
+                print(f"✗ tracés {kind} : aucune géométrie exploitable")
+                return
+            packed = {ligne: gzip.compress(json.dumps({"values": traces}, ensure_ascii=False, separators=(',', ':')).encode('utf-8'), 6)
+                      for ligne, traces in local.items()}
+            del geo, meta, info, local   # gros objets : libérés tout de suite
+        with lines_data_lock:
+            lines_bytes.update(packed)
+            cache['lines'] = dict(lines_bytes)
+            cache['last_update']['lines'] = time.time()
+            initial_load_status['lines'] = True
+            loaded_events['lines'].set()
+        print(f"✓ tracés {kind} chargés ({len(packed)} lignes, {sum(len(b) for b in packed.values()) / 1e6:.2f} Mo gzip)")
+        trim_memory()
+    mem_mark(f"après lines/{kind} + trim_memory")
 
 def fetch_lines():
     lock = fetch_locks['lines']
@@ -393,11 +531,12 @@ def fetch_lines():
         return False
     try:
         print("Chargement de lines (tracés)...")
-        for src in LINE_SOURCES:   # l'une après l'autre : en parallèle, les 3 gros fichiers WFS faisaient exploser la mémoire
-            try:
-                load_line_family(*src)
-            except Exception as e:
-                print(f"✗ Erreur tracés {src[0]}: {e}")
+        with measure("fetch lines (toutes familles)"):
+            for src in LINE_SOURCES:   # l'une après l'autre : en parallèle, les 3 gros fichiers WFS faisaient exploser la mémoire
+                try:
+                    load_line_family(*src)
+                except Exception as e:
+                    print(f"✗ Erreur tracés {src[0]}: {e}")
         return cache['lines'] is not None
     except Exception as e:
         print(f"✗ Erreur lines: {e}")
@@ -458,12 +597,18 @@ def clean_dest(text):
 def read_gtfs_covoit(arrets):
     """GTFS théorique : horaires par arrêt GTFS, formes (shapes) et séquence d'arrêts par ligne.
     Le numéro de ligne vient du nom de la route, sinon (ou s'il ne colle pas) des arrêts En Covoit' voisins de ses arrêts."""
+    mem_mark("GTFS : début")
     r = http.get(COVOIT_GTFS_URL, timeout=(5, 60))
     if r.status_code in (401, 403):
         r = requests.get(COVOIT_GTFS_URL, timeout=(5, 60))   # certains fichiers sont ouverts : on réessaie sans identifiants
     if r.status_code != 200:
         raise RuntimeError(f"GTFS covoiturage : HTTP {r.status_code}")
+    print(f"   ↓ GTFS covoiturage : zip de {len(r.content) / 1e6:.2f} Mo", flush=True)
     z = zipfile.ZipFile(io.BytesIO(r.content))
+    for info_z in z.infolist():
+        if info_z.file_size > 200_000:
+            print(f"   GTFS fichier {info_z.filename}: {info_z.file_size / 1e6:.2f} Mo décompressé", flush=True)
+    mem_mark("GTFS : zip téléchargé")
 
     def rows(name):
         if name not in z.namelist():
@@ -495,6 +640,7 @@ def read_gtfs_covoit(arrets):
                 best, bd = st, d
         if best:
             near[sid] = best
+    mem_mark("GTFS : routes/stops/trips lus")
 
     raw_times, trip_stops, route_stops = [], {}, {}
     for st in rows('stop_times.txt'):
@@ -510,6 +656,8 @@ def read_gtfs_covoit(arrets):
         raw_times.append((sid, rid, tid, secs, seq_n, days_of(trip), clean_dest(trip.get('trip_headsign') or routes.get(rid, {}).get('route_long_name'))))
         route_stops.setdefault(rid, set()).add(sid)
         trip_stops.setdefault(tid, []).append((seq_n, sid))
+    print(f"   GTFS : {len(raw_times)} stop_times gardés en mémoire", flush=True)
+    mem_mark("GTFS : stop_times lus (raw_times)")
 
     # GTFS « à fréquence » : les heures des trajets sont relatives, les vrais passages viennent de frequencies.txt
     freq = {}
@@ -562,6 +710,8 @@ def read_gtfs_covoit(arrets):
     times = {}
     for (sid, key, d, h), ts in groups.items():
         times.setdefault(sid, []).append({'l': key, 'd': d, 'h': h, 't': sorted(ts)})
+    print(f"   GTFS : {len(groups)} groupes d'horaires", flush=True)
+    mem_mark("GTFS : horaires groupés")
 
     shape_pts = {}
     for sp in rows('shapes.txt'):
@@ -583,6 +733,7 @@ def read_gtfs_covoit(arrets):
         if key and len(pts) > len(seq.get(key, [])):
             seq[key] = pts
     print(f"    GTFS : formes pour {sorted(shapes)} | suites d'arrêts pour {sorted(seq)}")
+    mem_mark("GTFS : formes lues (fin de lecture)")
     return {'times': times, 'stops': stops, 'shapes': shapes, 'seq': seq, 'near': near}
 
 def fetch_covoit():
@@ -591,116 +742,124 @@ def fetch_covoit():
         return False
     try:
         print("Chargement de covoit (En Covoit' Lignes)...")
-        a = get_json_retry('covoit-arrets', COVOIT_ARRETS_URL)
-        if a is None:
-            return False
-        lig = get_json_retry('covoit-lignes', COVOIT_LIGNES_URL)
+        with measure("fetch covoit (total)"):
+            with measure("covoit : arrêts + lignes (datapusher)"):
+                a = get_json_retry('covoit-arrets', COVOIT_ARRETS_URL)
+                if a is None:
+                    return False
+                lig = get_json_retry('covoit-lignes', COVOIT_LIGNES_URL)
 
-        stops = []
-        for v in a.get('values', []):
-            if v.get('lat') is None or v.get('lon') is None:
-                continue
-            stops.append({'id': v.get('gid'), 'n': v.get('nomarret'), 'a': v.get('adresse'), 'x': v.get('description'),
-                          'ms': v.get('miseservice'), 'lat': round(float(v['lat']), 6), 'lon': round(float(v['lon']), 6),
-                          'l': covoit_tokens(v.get('numligne')), 'h': []})
-
-        lines = {}
-        for v in (lig or {}).get('values', []):
-            key = str(v.get('numligne'))
-            if key not in lines:   # la ligne 7 apparaît deux fois (deux tronçons) : on garde la première description
-                lines[key] = {'num': key, 'nom': v.get('nomligne'), 'o': v.get('origine'), 'd': v.get('destination'),
-                              'c': v.get('codecouleur'), 'vd': v.get('voiedediee') == 'oui', 'g': []}
-        for key in {t for st in stops for t in st['l']}:   # ligne présente sur des arrêts mais absente du jeu des lignes
-            lines.setdefault(key, {'num': key, 'nom': f"En Covoit' Ligne {key}", 'o': None, 'd': None, 'c': None, 'vd': False, 'g': []})
-
-        def line_for(k):
-            return lines.get(str(k)) or lines.get(covoit_key(k))
-
-        # 1) tracés : on essaie plusieurs sources jusqu'à trouver de la géométrie
-        def add_geo(geo, origin):
-            n = 0
-            for f in (geo or {}).get('features', []):
-                ln = line_for((f.get('properties') or {}).get('numligne'))
-                pts = flatten_line(f.get('geometry'))
-                if ln is not None and len(pts) > 1 and all(abs(p[0]) <= 90 and abs(p[1]) <= 180 for p in pts[:5]):
-                    ln['g'].append(pts)
-                    n += 1
-            print(f"  tracés covoiturage ({origin}) : {n} tronçons")
-            return n
-        for origin, url in COVOIT_GEO_SOURCES:
-            if add_geo(get_json_retry('covoit-tracés', url, (5, 30), tries=1), origin):
-                break
-
-        # 2) GTFS : horaires théoriques + tracés de repli
-        try:
-            g = read_gtfs_covoit(stops)
-            for key, polys in g['shapes'].items():
-                ln = line_for(key)
-                if ln is not None and not ln['g']:
-                    ln['g'] = polys
-            for key, poly in g['seq'].items():
-                ln = line_for(key)
-                if ln is not None and not ln['g'] and len(poly) > 1:
-                    ln['g'] = [[[round(a, 5), round(b, 5)] for a, b in poly]]
-            gstops_of = {}   # arrêt En Covoit' (gid) -> arrêts GTFS voisins
-            for sid, st in g['near'].items():
-                gstops_of.setdefault(st['id'], []).append(sid)
-            by_name = {}
-            for sid, gs in g['stops'].items():
-                by_name.setdefault(norm_name(gs.get('stop_name')), []).append(sid)
-            for st in stops:
-                cands = gstops_of.get(st['id']) or by_name.get(norm_name(st['n']), [])
-                merged = {}
-                for sid in cands:
-                    for grp in g['times'].get(sid, []):
-                        merged.setdefault((grp['l'], grp['d'], grp['h']), set()).update(grp['t'])
-                st['h'] = [{'l': l, 'd': d, 'h': h, 't': sorted(ts)} for (l, d, h), ts in sorted(merged.items())]
-            sans_h = [st['n'] for st in stops if not st['h']]
-            print(f"  ✓ GTFS covoiturage : {len(stops) - len(sans_h)}/{len(stops)} arrêts avec horaires théoriques")
-            if sans_h:
-                print(f"    sans horaires : {', '.join(sans_h[:12])}{' …' if len(sans_h) > 12 else ''}")
-            # Arrêts présents dans le GTFS mais absents du jeu « arrêts » (jeu parfois en retard sur les nouveaux arrêts) : on les ajoute
-            known = {norm_name(st['n']) for st in stops}
-            extra = {}
-            for sid, gs in g['stops'].items():
-                nn = norm_name(gs.get('stop_name'))
-                if sid in g['near'] or nn in known or not nn:
+            stops = []
+            for v in a.get('values', []):
+                if v.get('lat') is None or v.get('lon') is None:
                     continue
-                try:
-                    la, lo = float(gs['stop_lat']), float(gs['stop_lon'])
-                except (ValueError, KeyError):
-                    continue
-                e = extra.setdefault(nn, {'n': gs.get('stop_name'), 'lat': la, 'lon': lo, 'g': {}})
-                for grp in g['times'].get(sid, []):
-                    e['g'].setdefault((grp['l'], grp['d'], grp['h']), set()).update(grp['t'])
-            for nn, e in extra.items():
-                hs = [{'l': l, 'd': d, 'h': h, 't': sorted(ts)} for (l, d, h), ts in sorted(e['g'].items())]
-                lls = sorted({x['l'] for x in hs})
-                if not lls:
-                    continue
-                stops.append({'id': 'gtfs-' + nn, 'n': e['n'], 'a': None, 'x': None, 'ms': None,
-                              'lat': round(e['lat'], 6), 'lon': round(e['lon'], 6), 'l': lls, 'h': hs})
-            if extra:
-                print(f"  + {len(extra)} arrêt(s) ajouté(s) depuis le GTFS : {', '.join(e['n'] for e in extra.values())}")
-        except Exception as e:
-            print(f"✗ GTFS covoiturage indisponible : {e}")
+                stops.append({'id': v.get('gid'), 'n': v.get('nomarret'), 'a': v.get('adresse'), 'x': v.get('description'),
+                              'ms': v.get('miseservice'), 'lat': round(float(v['lat']), 6), 'lon': round(float(v['lon']), 6),
+                              'l': covoit_tokens(v.get('numligne')), 'h': []})
 
-        sans = [k for k, ln in lines.items() if not ln['g']]
-        if sans:
-            print(f"  ⚠ lignes covoiturage sans tracé : {', '.join(sans)}")
-        # Contrôle : arrêts de la ligne 7 d'après le guide Sytral (mars 2026)
-        attendus_l7 = {'Villeurbanne Stalingrad': 'stalingrad', 'Villeurbanne Puces du Canal': 'puces', 'Saint-Maurice-de-Beynost Porte 5': 'beynost',
-                       'Montluel Gare': 'montluel', 'Niévroz Parking de la Côte': 'nievroz', 'Dagneux ZAE de la Plaine': 'dagneux',
-                       'Balan Parking du Revirat': 'balan', 'Pusignan ZI du Mariage': 'mariage', 'Pusignan ZAC Satolas Green': 'satolas',
-                       'Meyzieu Bd Dassault': 'dassault', 'Meyzieu Z.I.': 'meyzieuzi'}
-        noms7 = [norm_name(st['n']) for st in stops if '7' in st['l']]
-        manque = [lib for lib, frag in attendus_l7.items() if not any(frag in n for n in noms7)]
-        print(f"  Ligne 7 : {len(noms7)} arrêts chargés" + (f" — introuvables : {', '.join(manque)}" if manque else " — tous les arrêts du guide sont présents"))
-        cache['covoit'] = {'stops': stops, 'lines': list(lines.values())}
-        cache['last_update']['covoit'] = time.time()
-        initial_load_status['covoit'] = True
-        loaded_events['covoit'].set()
+            lines = {}
+            for v in (lig or {}).get('values', []):
+                key = str(v.get('numligne'))
+                if key not in lines:   # la ligne 7 apparaît deux fois (deux tronçons) : on garde la première description
+                    lines[key] = {'num': key, 'nom': v.get('nomligne'), 'o': v.get('origine'), 'd': v.get('destination'),
+                                  'c': v.get('codecouleur'), 'vd': v.get('voiedediee') == 'oui', 'g': []}
+            for key in {t for st in stops for t in st['l']}:   # ligne présente sur des arrêts mais absente du jeu des lignes
+                lines.setdefault(key, {'num': key, 'nom': f"En Covoit' Ligne {key}", 'o': None, 'd': None, 'c': None, 'vd': False, 'g': []})
+
+            def line_for(k):
+                return lines.get(str(k)) or lines.get(covoit_key(k))
+
+            # 1) tracés : on essaie plusieurs sources jusqu'à trouver de la géométrie
+            def add_geo(geo, origin):
+                n = 0
+                for f in (geo or {}).get('features', []):
+                    ln = line_for((f.get('properties') or {}).get('numligne'))
+                    pts = flatten_line(f.get('geometry'))
+                    if ln is not None and len(pts) > 1 and all(abs(p[0]) <= 90 and abs(p[1]) <= 180 for p in pts[:5]):
+                        ln['g'].append(pts)
+                        n += 1
+                print(f"  tracés covoiturage ({origin}) : {n} tronçons")
+                return n
+            with measure("covoit : tracés WFS"):
+                for origin, url in COVOIT_GEO_SOURCES:
+                    if add_geo(get_json_retry('covoit-tracés', url, (5, 30), tries=1), origin):
+                        break
+
+            # 2) GTFS : horaires théoriques + tracés de repli
+            try:
+                with measure("covoit : GTFS (lecture)"):
+                    g = read_gtfs_covoit(stops)
+                with measure("covoit : GTFS (fusion avec arrêts)"):
+                    for key, polys in g['shapes'].items():
+                        ln = line_for(key)
+                        if ln is not None and not ln['g']:
+                            ln['g'] = polys
+                    for key, poly in g['seq'].items():
+                        ln = line_for(key)
+                        if ln is not None and not ln['g'] and len(poly) > 1:
+                            ln['g'] = [[[round(a, 5), round(b, 5)] for a, b in poly]]
+                    gstops_of = {}   # arrêt En Covoit' (gid) -> arrêts GTFS voisins
+                    for sid, st in g['near'].items():
+                        gstops_of.setdefault(st['id'], []).append(sid)
+                    by_name = {}
+                    for sid, gs in g['stops'].items():
+                        by_name.setdefault(norm_name(gs.get('stop_name')), []).append(sid)
+                    for st in stops:
+                        cands = gstops_of.get(st['id']) or by_name.get(norm_name(st['n']), [])
+                        merged = {}
+                        for sid in cands:
+                            for grp in g['times'].get(sid, []):
+                                merged.setdefault((grp['l'], grp['d'], grp['h']), set()).update(grp['t'])
+                        st['h'] = [{'l': l, 'd': d, 'h': h, 't': sorted(ts)} for (l, d, h), ts in sorted(merged.items())]
+                    sans_h = [st['n'] for st in stops if not st['h']]
+                    print(f"  ✓ GTFS covoiturage : {len(stops) - len(sans_h)}/{len(stops)} arrêts avec horaires théoriques")
+                    if sans_h:
+                        print(f"    sans horaires : {', '.join(sans_h[:12])}{' …' if len(sans_h) > 12 else ''}")
+                    # Arrêts présents dans le GTFS mais absents du jeu « arrêts » (jeu parfois en retard sur les nouveaux arrêts) : on les ajoute
+                    known = {norm_name(st['n']) for st in stops}
+                    extra = {}
+                    for sid, gs in g['stops'].items():
+                        nn = norm_name(gs.get('stop_name'))
+                        if sid in g['near'] or nn in known or not nn:
+                            continue
+                        try:
+                            la, lo = float(gs['stop_lat']), float(gs['stop_lon'])
+                        except (ValueError, KeyError):
+                            continue
+                        e = extra.setdefault(nn, {'n': gs.get('stop_name'), 'lat': la, 'lon': lo, 'g': {}})
+                        for grp in g['times'].get(sid, []):
+                            e['g'].setdefault((grp['l'], grp['d'], grp['h']), set()).update(grp['t'])
+                    for nn, e in extra.items():
+                        hs = [{'l': l, 'd': d, 'h': h, 't': sorted(ts)} for (l, d, h), ts in sorted(e['g'].items())]
+                        lls = sorted({x['l'] for x in hs})
+                        if not lls:
+                            continue
+                        stops.append({'id': 'gtfs-' + nn, 'n': e['n'], 'a': None, 'x': None, 'ms': None,
+                                      'lat': round(e['lat'], 6), 'lon': round(e['lon'], 6), 'l': lls, 'h': hs})
+                    if extra:
+                        print(f"  + {len(extra)} arrêt(s) ajouté(s) depuis le GTFS : {', '.join(e['n'] for e in extra.values())}")
+            except Exception as e:
+                print(f"✗ GTFS covoiturage indisponible : {e}")
+
+            sans = [k for k, ln in lines.items() if not ln['g']]
+            if sans:
+                print(f"  ⚠ lignes covoiturage sans tracé : {', '.join(sans)}")
+            # Contrôle : arrêts de la ligne 7 d'après le guide Sytral (mars 2026)
+            attendus_l7 = {'Villeurbanne Stalingrad': 'stalingrad', 'Villeurbanne Puces du Canal': 'puces', 'Saint-Maurice-de-Beynost Porte 5': 'beynost',
+                           'Montluel Gare': 'montluel', 'Niévroz Parking de la Côte': 'nievroz', 'Dagneux ZAE de la Plaine': 'dagneux',
+                           'Balan Parking du Revirat': 'balan', 'Pusignan ZI du Mariage': 'mariage', 'Pusignan ZAC Satolas Green': 'satolas',
+                           'Meyzieu Bd Dassault': 'dassault', 'Meyzieu Z.I.': 'meyzieuzi'}
+            noms7 = [norm_name(st['n']) for st in stops if '7' in st['l']]
+            manque = [lib for lib, frag in attendus_l7.items() if not any(frag in n for n in noms7)]
+            print(f"  Ligne 7 : {len(noms7)} arrêts chargés" + (f" — introuvables : {', '.join(manque)}" if manque else " — tous les arrêts du guide sont présents"))
+            cache['covoit'] = {'stops': stops, 'lines': list(lines.values())}
+            cache['last_update']['covoit'] = time.time()
+            initial_load_status['covoit'] = True
+            loaded_events['covoit'].set()
         print(f"✓ covoit chargé avec succès ({len(stops)} arrêts, {len(lines)} lignes)")
+        mem_mark("covoit : avant trim_memory")
+        trim_memory()
+        mem_mark("covoit : après trim_memory")
         return True
     except Exception as e:
         print(f"✗ Erreur covoit: {e}")
@@ -852,30 +1011,32 @@ passages = {'by_stop': None, 't': 0, 'error': None}
 passages_lock = threading.Lock()
 
 def refresh_passages():
-    data = get_json_retry('passages', PASSAGES_URL, tries=2)
-    if data is None:
-        raise RuntimeError("tclpassagearret indisponible")
-    now = datetime.now(PARIS_TZ).replace(tzinfo=None)
-    by_stop = {}
-    for v in data.get('values', []):
-        try:
-            when = datetime.strptime(str(v.get('heurepassage')), '%Y-%m-%d %H:%M:%S')
-        except ValueError:
-            continue
-        line = str(v.get('ligne') or '').strip().upper()
-        by_stop.setdefault(str(v.get('id')), []).append({
-            'l': PASSAGE_LINES.get(line, line), 'h': v.get('direction') or '', 'hd': v.get('idtarretdestination'),
-            'e': v.get('type') == 'E',   # E = estimé en temps réel, T = théorique
-            't': when.strftime('%H:%M'), 'w': when, 'dl': v.get('delaipassage') or '',
-        })
-    for lst in by_stop.values():
-        lst.sort(key=lambda x: x['w'])
-    passages['by_stop'] = by_stop
-    passages['t'] = time.time()
-    passages['error'] = None
-    print(f"✓ prochains passages : {len(data.get('values', []))} passages sur {len(by_stop)} arrêts")
-    del data
-    trim_memory()
+    with measure("refresh passages"):
+        data = get_json_retry('passages', PASSAGES_URL, tries=2)
+        if data is None:
+            raise RuntimeError("tclpassagearret indisponible")
+        now = datetime.now(PARIS_TZ).replace(tzinfo=None)
+        by_stop = {}
+        for v in data.get('values', []):
+            try:
+                when = datetime.strptime(str(v.get('heurepassage')), '%Y-%m-%d %H:%M:%S')
+            except ValueError:
+                continue
+            line = str(v.get('ligne') or '').strip().upper()
+            by_stop.setdefault(str(v.get('id')), []).append({
+                'l': PASSAGE_LINES.get(line, line), 'h': v.get('direction') or '', 'hd': v.get('idtarretdestination'),
+                'e': v.get('type') == 'E',   # E = estimé en temps réel, T = théorique
+                't': when.strftime('%H:%M'), 'w': when, 'dl': v.get('delaipassage') or '',
+            })
+        for lst in by_stop.values():
+            lst.sort(key=lambda x: x['w'])
+        passages['by_stop'] = by_stop
+        passages['t'] = time.time()
+        passages['error'] = None
+        print(f"✓ prochains passages : {len(data.get('values', []))} passages sur {len(by_stop)} arrêts")
+        del data
+        trim_memory()
+    mem_mark("passages : après trim_memory")
 
 @app.route('/api/stop-passages/<stop_id>')
 def get_stop_passages(stop_id):
@@ -909,23 +1070,10 @@ def get_stop_passages(stop_id):
 def initial_load():
     """Charge toutes les données au démarrage (sauf les bus)"""
     print("\n" + "="*50)
-    print("🚀 CHARGEMENT INITIAL DES DONNÉES (hors bus)")
+    print("🚀 CHARGEMENT INITIAL DES DONNÉES (hors bus)" + ("  [MESURE SÉRIE]" if MEASURE_SERIAL else ""))
     print("="*50 + "\n")
-    
-    threads = []
-    
-    parking_thread = threading.Thread(target=fetch_parkings)
-    parking_thread.start()
-    threads.append(parking_thread)
+    mem_mark("chargement initial : début")
 
-    def heavy_loads():   # jeux lourds : l'un après l'autre pour ne pas cumuler leurs pics de mémoire
-        fetch_lines()
-        fetch_covoit()
-        trim_memory()
-    heavy_thread = threading.Thread(target=heavy_loads)
-    heavy_thread.start()
-    threads.append(heavy_thread)
-    
     endpoints = [
         ('traffic', 'https://data.grandlyon.com/fr/datapusher/ws/rdata/tcl_sytral.tclalertetrafic_2/all.json?maxfeatures=-1&start=1'),
         ('accessibility', 'https://data.grandlyon.com/fr/datapusher/ws/rdata/tcl_sytral.tclalerteaccessibilite/all.json?maxfeatures=-1&start=1'),
@@ -933,15 +1081,47 @@ def initial_load():
         ('stops', 'https://data.grandlyon.com/fr/datapusher/ws/rdata/tcl_sytral.tclarret/all.json?maxfeatures=-1&start=1'),
         ('parkings_tr', PARKINGS_TR_URL)
     ]
-    
-    for name, url in endpoints:
-        thread = threading.Thread(target=fetch_with_cache, args=(name, url, None))
-        thread.start()
-        threads.append(thread)
-    
-    for thread in threads:
-        thread.join()
-    
+
+    if MEASURE_SERIAL:
+        # Mode mesure : tout l'un après l'autre, chaque jeu est mesuré seul
+        with measure("chargement initial (série, total)"):
+            fetch_parkings()
+            trim_memory(); mem_mark("après parkings")
+            for name, url in endpoints:
+                fetch_with_cache(name, url)
+                trim_memory(); mem_mark(f"après {name}")
+            fetch_lines()
+            trim_memory(); mem_mark("après lines")
+            fetch_covoit()
+            trim_memory(); mem_mark("après covoit")
+            try:
+                refresh_passages()   # normalement déclenché par la 1re requête d'un utilisateur
+            except Exception as e:
+                print(f"✗ passages (mesure) : {e}")
+            trim_memory(); mem_mark("après passages")
+    else:
+        threads = []
+
+        parking_thread = threading.Thread(target=fetch_parkings)
+        parking_thread.start()
+        threads.append(parking_thread)
+
+        def heavy_loads():   # jeux lourds : l'un après l'autre pour ne pas cumuler leurs pics de mémoire
+            fetch_lines()
+            fetch_covoit()
+            trim_memory()
+        heavy_thread = threading.Thread(target=heavy_loads)
+        heavy_thread.start()
+        threads.append(heavy_thread)
+
+        for name, url in endpoints:
+            thread = threading.Thread(target=fetch_with_cache, args=(name, url, None))
+            thread.start()
+            threads.append(thread)
+
+        for thread in threads:
+            thread.join()
+
     print("\n" + "="*50)
     print("📊 RÉSULTAT DU CHARGEMENT INITIAL")
     print("="*50)
@@ -950,7 +1130,12 @@ def initial_load():
         print(f"  {name.upper()}: {'✅ CHARGÉ' if status else '❌ ÉCHEC'}")
     print("="*50)
     trim_memory()
-    initial_done.set()          # <-- ici
+    mem_mark("chargement initial : terminé (après trim_memory)")
+    print("📋 CLASSEMENT DES CHARGEMENTS PAR PIC DE MÉMOIRE (blocs mesurés) :")
+    mesures = [r for r in mem_records if r.get('type') == 'measure' and not r['label'].startswith(('pack', 'chargement initial'))]
+    for r in sorted(mesures, key=lambda r: r['pic_bloc'], reverse=True)[:10]:
+        print(f"   {r['pic_bloc']:>7} Mo (+{r['surcout_pic']:>6}) reste {r['reste']:+7}  {r['label']}")
+    initial_done.set()
     print("✅ Serveur prêt !")
     print("="*50 + "\n")
 
@@ -1027,6 +1212,29 @@ def diag():
             out[name] = {'erreur': type(e).__name__, 'ms': round((time.time() - t0) * 1000)}
     return jsonify(out)
 
+# --- Mesure de la mémoire : /api/mem  (?trim=1 force un nettoyage, ?top=1 détaille les allocations si MEM_TRACE=1, ?key=… si MEM_KEY) ---
+@app.route('/api/mem')
+def api_mem():
+    from flask import abort
+    key = os.environ.get('MEM_KEY')
+    if key and request.args.get('key') != key:
+        abort(403)
+    out = {'maintenant': snapshot(), 'caches': cache_sizes()}
+    if request.args.get('trim'):
+        avant = rss_mb()
+        trim_memory()
+        out['trim'] = {'avant': round(avant, 1), 'apres': round(rss_mb(), 1)}
+    if request.args.get('top'):
+        if tracemalloc.is_tracing():
+            cur, peak = tracemalloc.get_traced_memory()
+            out['tracemalloc'] = {'actuel_Mo': round(cur / 1e6, 1), 'pic_Mo': round(peak / 1e6, 1),
+                                  'top': [str(s) for s in tracemalloc.take_snapshot().statistics('lineno')[:20]]}
+        else:
+            out['tracemalloc'] = "désactivé : relance avec MEM_TRACE=1"
+    out['chargements'] = list(mem_records)
+    out['historique'] = list(mem_history)[-120:]
+    return jsonify(out)
+
 @app.route('/ping')
 def ping():
     return 'OK'
@@ -1040,6 +1248,7 @@ def start_background():
     _started = True
     threading.Thread(target=initial_load, daemon=True).start()
     threading.Thread(target=refresh_cache, daemon=True).start()
+    threading.Thread(target=mem_monitor, daemon=True).start()
     from waitress import serve
     port = int(os.environ.get('PORT', 7860))
     threading.Thread(target=lambda: serve(app, host='0.0.0.0', port=port, threads=4), daemon=True).start()
@@ -1050,6 +1259,7 @@ if __name__ == '__main__':
     
     refresh_thread = threading.Thread(target=refresh_cache, daemon=True)
     refresh_thread.start()
+    threading.Thread(target=mem_monitor, daemon=True).start()
     
     print("\n" + "="*50)
     print("🌐 SERVEUR EN COURS D'EXÉCUTION")
@@ -1066,6 +1276,7 @@ if __name__ == '__main__':
     print("  - /api/line-trace/<ligne> (tracés aller/retour) [CACHÉ]")
     print("  - /api/covoit        (En Covoit' Lignes) [CACHÉ]")
     print("  - /api/stop-passages/<arrêt> (prochains passages, temps réel + théorique)")
+    print("  - /api/mem           (mesure de la mémoire)")
     print("="*50 + "\n")
     
     # En local : 127.0.0.1:5000 (comme index.html). Hébergé (Hugging Face, Render… : variable SPACE_ID, RENDER ou PORT) : 0.0.0.0 et le port imposé
