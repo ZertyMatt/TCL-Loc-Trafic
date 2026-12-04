@@ -473,48 +473,65 @@ def flatten_line(geom):
 lines_bytes = {}                # LIGNE -> octets JSON, accumulé famille par famille (plus d'objets Python gardés en mémoire)
 lines_data_lock = threading.Lock()
 
+import ijson, tempfile, shutil   # en haut du fichier
+
+def download_tmp(url, timeout, tries=3):
+    """Télécharge sur disque (fichier temporaire) au lieu de tout garder en RAM."""
+    for attempt in range(1, tries + 1):
+        try:
+            tmp = tempfile.TemporaryFile()
+            with http.get(url, timeout=timeout, stream=True) as r:
+                r.raise_for_status()
+                r.raw.decode_content = True
+                shutil.copyfileobj(r.raw, tmp, 1 << 20)
+            tmp.seek(0)
+            return tmp
+        except Exception as e:
+            print(f"✗ téléchargement {url[:70]}… : {e} ({attempt}/{tries})")
+            time.sleep(2 * attempt)
+    return None
+
 def load_line_family(kind, meta_name, wfs_name):
-    """Charge une famille (bus, tram, métro) et la publie tout de suite, sans attendre les autres."""
+    """Charge une famille (bus, tram, métro) en flux : une seule feature en mémoire à la fois."""
     with measure(f"lines/{kind} (total)"):
-        with measure(f"lines/{kind} téléchargement WFS + parse"):
-            geo = get_json_retry(f'lines-{kind}',
-                "https://data.grandlyon.com/geoserver/sytral/ows?SERVICE=WFS&VERSION=2.0.0&request=GetFeature"
-                f"&typename=sytral:tcl_sytral.{wfs_name}&outputFormat=application/json&SRSNAME=EPSG:4171",
-                (5, 180))
-        if geo is None:
-            print(f"✗ tracés {kind} indisponibles")
-            return
-        with measure(f"lines/{kind} métadonnées"):
-            meta = get_json_retry(f'lines-{kind}-meta',
-                f"https://data.grandlyon.com/fr/datapusher/ws/rdata/tcl_sytral.{meta_name}/all.json?maxfeatures=-1&start=1")
-        with measure(f"lines/{kind} transformation + gzip"):
-            info = {}
-            for v in (meta or {}).get('values', []):
-                info[v.get('code_trace')] = v
-            local = {}
-            for f in geo.get('features', []):
-                props = f.get('properties') or {}
-                code = props.get('code_trace')
-                m = info.get(code, {})
-                ligne = props.get('ligne') or m.get('ligne')
-                pts = flatten_line(f.get('geometry'))
-                if not ligne or len(pts) < 2:
-                    continue
-                local.setdefault(str(ligne).upper(), []).append({
-                    't': code,
-                    's': SENS_CODE.get(str(m.get('sens', '')).lower()),   # A = aller, R = retour (None si inconnu)
-                    'o': m.get('origine'),
-                    'd': m.get('destination'),
-                    'c': m.get('couleur_hex'),
-                    'k': props.get('type_trace') or m.get('type_trace'),
-                    'g': pts,
-                })
-            if not local:
-                print(f"✗ tracés {kind} : aucune géométrie exploitable")
+        meta = get_json_retry(f'lines-{kind}-meta',
+            f"https://data.grandlyon.com/fr/datapusher/ws/rdata/tcl_sytral.{meta_name}/all.json?maxfeatures=-1&start=1")
+        info = {v.get('code_trace'): v for v in (meta or {}).get('values', [])}
+        del meta
+
+        url = ("https://data.grandlyon.com/geoserver/sytral/ows?SERVICE=WFS&VERSION=2.0.0&request=GetFeature"
+               f"&typename=sytral:tcl_sytral.{wfs_name}&outputFormat=application/json&SRSNAME=EPSG:4171")
+        with measure(f"lines/{kind} téléchargement + parse en flux"):
+            tmp = download_tmp(url, (5, 180))
+            if tmp is None:
+                print(f"✗ tracés {kind} indisponibles")
                 return
-            packed = {ligne: gzip.compress(json.dumps({"values": traces}, ensure_ascii=False, separators=(',', ':')).encode('utf-8'), 6)
-                      for ligne, traces in local.items()}
-            del geo, meta, info, local   # gros objets : libérés tout de suite
+            frags = {}   # LIGNE -> liste de tracés DÉJÀ sérialisés (petits textes, pas d'objets Python)
+            with tmp:
+                for f in ijson.items(tmp, 'features.item', use_float=True):
+                    props = f.get('properties') or {}
+                    code = props.get('code_trace')
+                    m = info.get(code, {})
+                    ligne = props.get('ligne') or m.get('ligne')
+                    pts = flatten_line(f.get('geometry'))
+                    if not ligne or len(pts) < 2:
+                        continue
+                    frags.setdefault(str(ligne).upper(), []).append(json.dumps({
+                        't': code,
+                        's': SENS_CODE.get(str(m.get('sens', '')).lower()),
+                        'o': m.get('origine'),
+                        'd': m.get('destination'),
+                        'c': m.get('couleur_hex'),
+                        'k': props.get('type_trace') or m.get('type_trace'),
+                        'g': pts,
+                    }, ensure_ascii=False, separators=(',', ':')))
+            del info
+        if not frags:
+            print(f"✗ tracés {kind} : aucune géométrie exploitable")
+            return
+        packed = {ligne: gzip.compress(('{"values":[' + ','.join(fr) + ']}').encode('utf-8'), 6)
+                  for ligne, fr in frags.items()}
+        del frags
         with lines_data_lock:
             lines_bytes.update(packed)
             cache['lines'] = dict(lines_bytes)
