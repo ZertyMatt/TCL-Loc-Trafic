@@ -706,7 +706,6 @@ img[loading=lazy].img-ok { opacity: 1; }
 </style><link rel="stylesheet" href="tcl-2027.css">
 </head>
 <body>
-<div id="traffic-popups" aria-live="polite"></div>
 <div class="app-container">
 <div class="app-header">
 <div class="logo-container">
@@ -803,7 +802,7 @@ img[loading=lazy].img-ok { opacity: 1; }
 <div class="credits-section"><h3><i class="ti ti-database"></i>Sources de données</h3><p>Données fournies par <a href="https://data.grandlyon.com" target="_blank">data.grandlyon.com</a></p></div>
 <div class="credits-section"><h3><i class="ti ti-map-2"></i>Cartographie</h3><p>© <a href="https://www.openstreetmap.org" target="_blank">OpenStreetMap</a></p></div>
 <!-- ⚠️ VERSION : à chaque modification de ce fichier, augmenter le numéro de version de +1 (ex. v1.23 → v1.24) sur la ligne juste en dessous. -->
-<div class="credits-section"><h3><i class="ti ti-code"></i>Développement</h3><p>Préversion v1.28 - Pré Fête des Lumières 2026</p></div>
+<div class="credits-section"><h3><i class="ti ti-code"></i>Développement</h3><p>Préversion v1.29 - Pré Fête des Lumières 2026</p></div>
 </div>
 </div>
 <div id="velov-pane" class="tab-pane">
@@ -1864,89 +1863,7 @@ fitTabs();
  });
 })();
 
-const lineMapping = {
- 7601: "NAVI1",
- C11: "C27",
- C7: "36",
- C15E: "32",
- C19: "41",
- C20E: "C20EX",
- C22E: "C22EX",
- 2: "102",
- 3: "103",
- 5: "105",
- 6: "106",
- "6E": "106EX",
- 7: "107",
- 8: "108",
- 9: "109",
- 10: "110",
- "10E": "110EX",
- 11: "111",
- 12: "112",
- 14: "114",
- 15: "115",
- "15E": "99EX",
- 16: "116",
- 17: "117",
- 18: "118",
- 19: "119",
- 20: "120",
- 21: "121",
- 22: "123",
- 23: "123",
- 24: "124",
- 25: "125",
- 26: "126",
- 27: "127",
- 30: "230",
- 32: "232",
- 47: "248",
- "52E": "52EX",
- "89D": "89EX",
- "98E": "98EX",
- Zi1: "145",
- Zi2: "146",
- Zi3: "147",
- Zi4: "148",
- Zi5: "149",
- Zi8: "150",
- GE2: "130",
- GE4: "131",
- GE6: "132",
- N20: "N185",
- N80: "N180",
- N81: "N181",
- N82: "N182",
- N83: "N183",
- N84: "N184",
- N100: "N186",
- S1: "133",
- S2: "138",
- S3: "139",
- S4A: "104A",
- S4B: "104B",
- S5: "140",
- S6: "141",
- S7: "142",
- S8: "143",
- S9: "144",
- S10: "134",
- S11: "135",
- S14: "136",
- S15: "137",
- 950: "JD950",
- 937: "JD937",
- 4133: "243",
- 5001: "231",
- 2004: "240",
- 5003: "218",
- 3086: "245",
- 3084: "165",
- 3080: "211",
- 4135: "285",
- 5008: "236"
-};
+const lineMapping = {};
 
 const jdOf = l => /^9\d\d$/.test(l) ? "JD" + l : l;
 
@@ -3419,7 +3336,7 @@ function parkingPopupHtml(p) {
  const tr = parkingTrOf(p), cap = tr && tr.capacite || Number(p.capacite) || null, libres = tr ? tr.libres : null;
  const maj = tr && tr.maj ? new Date(String(tr.maj).replace(" ", "T")) : null;
  const majOk = maj && !isNaN(maj);
- const stale = majOk && Date.now() - maj.getTime() > 30 * 60 * 1e3;
+ const stale = false;
  const hasLive = libres != null && !stale;
  const color = !hasLive ? "var(--cyan-100)" : libres === 0 ? "var(--rouge-100)" : cap && libres / cap < .1 ? "var(--orange-100)" : "var(--sauge-100)";
  const pct = hasLive && cap ? Math.min(100, Math.round((cap - libres) / cap * 100)) : null;
@@ -4020,19 +3937,6 @@ map.on("moveend zoomend", scheduleVelovUpdate);
 
 map.on("moveend zoomend", scheduleBusUpdate);
 
-let trafficSeen = new Set, trafficInitDone = false;
-
-const TRAFFIC_POPUP_MS = 1e4;
-
-function autoDismissTrafficPopup(el) {
- if (!el) return;
- setTimeout(() => {
-  if (!el.isConnected) return;
-  el.classList.add("tp-out");
-  setTimeout(() => el.remove(), 350);
- }, TRAFFIC_POPUP_MS);
-}
-
 async function updateTraffic() {
  try {
   const res = await fetch(API_BASE + "/api/traffic");
@@ -4079,7 +3983,7 @@ async function updateTraffic() {
    splitL(a.ligne_cli).forEach(l => group.lines.add(canon(l)));
    splitL(a.ligne_com).forEach(l => group.lines.add(canon(l)));
   });
-  const items = Array.from(groupedMap.values()).filter(a => !/changement\s+de\s+num[ée]rotation/i.test(a.titre || ""));
+  const items = Array.from(groupedMap.values());
   if (!items.length) {
    list.innerHTML = '<div class="info-empty"><i class="ti ti-circle-check"></i>Aucune perturbation</div>';
    return;
@@ -4097,8 +4001,8 @@ async function updateTraffic() {
    const linesHtml = uniqueLines.map(line => lineImgHtml(line, "28px")).join("");
    return `<div class="info-item${popup ? " traffic-popup expanded" : ""}">\n                        <div class="info-summary"${popup ? "" : ' onclick="toggleInfoItem(this)"'}>\n                            <div class="info-line-badge" style="background:${bg};border:1px solid ${bdr};font-size:18px;color:${fg};">${icon}</div>\n                            <div class="info-summary-text">\n                                <div class="info-titre">${a.titre || "Info trafic"}</div>\n                                ${linesHtml ? `<div class="stop-lines" style="margin-top:6px;">${linesHtml}</div>` : ""}\n                                <div class="info-type" style="margin-top:5px;">${a.mode || "TCL"} • ${a.type || "Information"}</div>\n                            </div>\n                            ${popup ? "" : '<span class="info-chevron"><i class="ti ti-chevron-down"></i></span>'}\n                        </div>\n                        <div class="info-detail">${a.message || "Aucun détail"}</div>\n                        ${popup ? '<button class="traffic-popup-close" type="button" aria-label="Fermer" onclick="closeTrafficPopup(this)"><i class="ti ti-x"></i></button>' : ""}\n                    </div>`;
   };
-    list.innerHTML = items.map(a => trafficItemHtml(a, false)).join("");
-   } catch (e) {
+  list.innerHTML = items.map(a => trafficItemHtml(a, false)).join("");
+ } catch (e) {
   console.error("Traffic:", e);
  }
 }
