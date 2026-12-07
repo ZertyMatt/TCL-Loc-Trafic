@@ -802,7 +802,7 @@ img[loading=lazy].img-ok { opacity: 1; }
 <div class="credits-section"><h3><i class="ti ti-database"></i>Sources de données</h3><p>Données fournies par <a href="https://data.grandlyon.com" target="_blank">data.grandlyon.com</a></p></div>
 <div class="credits-section"><h3><i class="ti ti-map-2"></i>Cartographie</h3><p>© <a href="https://www.openstreetmap.org" target="_blank">OpenStreetMap</a></p></div>
 <!-- ⚠️ VERSION : à chaque modification de ce fichier, augmenter le numéro de version de +1 (ex. v1.23 → v1.24) sur la ligne juste en dessous. -->
-<div class="credits-section"><h3><i class="ti ti-code"></i>Développement</h3><p>Préversion v1.29 - Pré Fête des Lumières 2026</p></div>
+<div class="credits-section"><h3><i class="ti ti-code"></i>Développement</h3><p>Préversion v1.30 - Fête des Lumières 2026</p></div>
 </div>
 </div>
 <div id="velov-pane" class="tab-pane">
@@ -2998,6 +2998,8 @@ function busHasDirection(bus) {
  const v = getParcVehicle(bus);
  if (!v || v.bateau) return false;
  const ex = v.exploitant || "";
+ // Iveco Urbanway 12 / 18 (toutes motorisations) : balise de direction partout, sauf Villefranche (Transdev V.B.)
+ if (/urbanway 1[28]\b/i.test(v.modele || "")) return !/transdev v\.?b/i.test(ex);
  return /keolis bus lyon/i.test(ex) || /ratp/i.test(ex) && parcCategory(bus) === "tram";
 }
 
