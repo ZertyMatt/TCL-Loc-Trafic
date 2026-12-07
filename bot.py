@@ -467,24 +467,61 @@ def is_quiet_period(now: datetime) -> bool:
 # Perturbations déjà postées sur Discord : en mémoire uniquement (le baseline
 # est refait à chaque démarrage, donc aucun fichier à persister).
 _discord_seen: set[str] = set()
+_discord_baseline_done = False
+_stats = {"discord_cycle": None, "discord_sent": 0, "discord_errors": 0,
+          "tg_cycle": None, "tg_sent": 0}
+STALE_WARN_SECONDS = 300  # données trafic plus vieilles que ça = on le dit dans les logs
 
 
-async def initialize_baseline() -> None:
-    """Exécuté à CHAQUE démarrage : mémorise les perturbations en cours sans
-    les poster, pour qu'un redémarrage ne spamme jamais le canal."""
+def _traffic_age() -> float | None:
+    """Âge (s) de la dernière mise à jour RÉUSSIE du trafic côté Grand Lyon."""
+    try:
+        return tclsite.data_age("traffic")
+    except Exception:
+        return None
+
+
+def _warn_if_stale(who: str) -> None:
+    age = _traffic_age()
+    if age is None:
+        log.warning("[%s] aucune donnée trafic chargée depuis le démarrage", who)
+    elif age > STALE_WARN_SECONDS:
+        log.warning("[%s] données trafic périmées : dernière mise à jour réussie il y a %d s (Grand Lyon injoignable ? identifiants ?)", who, age)
+
+
+async def initialize_baseline() -> bool:
+    """Mémorise les perturbations en cours sans les poster, pour qu'un redémarrage
+    ne spamme jamais le canal. Renvoie False si ça a échoué (on réessaiera)."""
+    global _discord_baseline_done
     try:
         disruptions = await fetch_disruptions()
     except Exception as error:
         log.warning("[fetch_disruptions] erreur à l'initialisation : %s", error)
-        return
+        return False
     _discord_seen.clear()
     _discord_seen.update(d["id"] for d in disruptions)
+    _discord_baseline_done = True
     log.info("Initialisation Discord : %d perturbations existantes ignorées (pas de spam au démarrage).", len(_discord_seen))
+    return True
+
+
+async def _resolve_channel():
+    """Retrouve le salon d'alertes (réessayé à chaque cycle tant qu'il est introuvable)."""
+    try:
+        return bot.get_channel(CHANNEL_ID) or await bot.fetch_channel(CHANNEL_ID)
+    except Exception:
+        log.exception("Salon Discord %s inaccessible (CHANNEL_ID / permissions « Voir le salon » + « Envoyer des messages »)", CHANNEL_ID)
+        return None
 
 
 async def check_traffic_updates(channel) -> None:
     """Un cycle d'alertes Discord : poste uniquement les perturbations nouvelles."""
     if channel is None:
+        return
+    _warn_if_stale("discord")
+    if not _discord_baseline_done:
+        if not await initialize_baseline():
+            return  # sans baseline on posterait TOUT : on attend le prochain cycle
         return
     try:
         disruptions = await fetch_disruptions()
@@ -493,11 +530,10 @@ async def check_traffic_updates(channel) -> None:
         return
 
     new = [d for d in disruptions if d["id"] not in _discord_seen]
-    # on ne garde que les perturbations encore en cours : le set ne grossit jamais
-    _discord_seen.clear()
-    _discord_seen.update(d["id"] for d in disruptions)
+    current_ids = {d["id"] for d in disruptions}
     log.info("Discord : %d perturbations, %d nouvelles", len(disruptions), len(new))
 
+    failed: set[str] = set()
     for d in new:
         try:
             role = discord.utils.get(channel.guild.roles, name=f"TCL-{d['ligne']}")
@@ -506,19 +542,24 @@ async def check_traffic_updates(channel) -> None:
                 f"{mention}\n{d['message']}".strip(),
                 allowed_mentions=discord.AllowedMentions(roles=True),
             )
+            _stats["discord_sent"] += 1
         except Exception:
-            log.exception("Envoi Discord échoué (ligne %s)", d["ligne"])
+            _stats["discord_errors"] += 1
+            failed.add(d["id"])
+            log.exception("Envoi Discord échoué (ligne %s) — nouvel essai au prochain cycle", d["ligne"])
+
+    # Les envois ratés ne sont PAS marqués « vus » : ils repartiront au cycle suivant.
+    _discord_seen.clear()
+    _discord_seen.update(current_ids - failed)
+    _stats["discord_cycle"] = time.time()
 
 
 async def poll_loop() -> None:
     """Boucle d'alertes Discord (indépendante de Telegram)."""
     await bot.wait_until_ready()
-    channel = None
-    try:
-        channel = bot.get_channel(CHANNEL_ID) or await bot.fetch_channel(CHANNEL_ID)
+    channel = await _resolve_channel()
+    if channel is not None:
         log.info("Salon Discord des alertes : #%s", getattr(channel, "name", CHANNEL_ID))
-    except Exception:
-        log.exception("Salon Discord %s inaccessible (CHANNEL_ID / permissions)", CHANNEL_ID)
 
     await initialize_baseline()
 
@@ -528,8 +569,11 @@ async def poll_loop() -> None:
             wake_at = now.replace(hour=5, minute=0, second=0, microsecond=0)
             if wake_at <= now:
                 wake_at += timedelta(days=1)
+            log.info("Période calme : alertes Discord en pause jusqu'à %s", wake_at.strftime("%H:%M"))
             await asyncio.sleep((wake_at - now).total_seconds())
             continue
+        if channel is None:
+            channel = await _resolve_channel()
         try:
             await check_traffic_updates(channel)
         except Exception:
@@ -854,6 +898,23 @@ async def lines_cmd(interaction: discord.Interaction):
         message = message[:1900] + "\n…"
 
     await interaction.followup.send(message, ephemeral=True)
+
+
+@tree.command(name="status", description="(diagnostic) État du bot : fraîcheur des données trafic, dernier cycle d'alertes")
+async def status_cmd(interaction: discord.Interaction):
+    def ago(t):
+        return "jamais" if not t else f"il y a {int(time.time() - t)} s"
+
+    age = _traffic_age()
+    now = datetime.now(TZ)
+    lines = [
+        "🩺 **État du bot**",
+        f"Heure (Paris) : {now:%H:%M} — période calme : {'oui (aucune alerte envoyée)' if is_quiet_period(now) else 'non'}",
+        "Données trafic Grand Lyon : " + ("jamais chargées ❌" if age is None else f"mises à jour il y a {int(age)} s" + (" ⚠️ périmées" if age > STALE_WARN_SECONDS else " ✅")),
+        f"Discord : dernier cycle {ago(_stats['discord_cycle'])}, {_stats['discord_sent']} alertes envoyées, {_stats['discord_errors']} erreurs d'envoi, baseline {'ok' if _discord_baseline_done else 'NON faite'}",
+        f"Telegram : {'activé' if tg_app is not None else 'désactivé'}, dernier cycle {ago(_stats['tg_cycle'])}, {_stats['tg_sent']} envois, {len(_subs)} chat(s) abonné(s)",
+    ]
+    await interaction.response.send_message("\n".join(lines), ephemeral=True)
 
 
 @tree.command(name="test_last_alert", description="(test) Poste tout de suite la dernière perturbation TCL mise à jour")
@@ -1408,7 +1469,9 @@ async def tg_check_updates(app: Application) -> None:
         log.warning("fetch_disruptions : %s", error)
         return
 
+    _warn_if_stale("telegram")
     new = [d for d in disruptions if d["id"] not in _tg_seen]
+    _stats["tg_cycle"] = time.time()
     _tg_seen.clear()
     _tg_seen.update(d["id"] for d in disruptions)  # purge : seulement les perturbations en cours
     canal = _channel_id()
@@ -1424,6 +1487,8 @@ async def tg_check_updates(app: Application) -> None:
             except Exception:
                 log.exception("Envoi Telegram échoué vers %s", cid)
                 continue
+            if ok:
+                _stats["tg_sent"] += 1
             if not ok and cid in _subs:
                 log.warning("Chat Telegram %s inaccessible : abonnements oubliés", cid)
                 _subs.pop(cid, None)  # chat inaccessible : on l'oublie
