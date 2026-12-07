@@ -192,7 +192,8 @@ cache = {
     'lines': None,   # tracés des lignes : { LIGNE: octets JSON }
     'covoit': None,  # En Covoit' Lignes : {stops, lines}
     'parkings_tr': None,  # places libres en temps réel des parcs relais
-    'last_update': {}
+    'last_update': {},
+    'last_error': {}
 }
 
 # --- Statut du chargement initial ---
@@ -313,6 +314,11 @@ LINE_COLORS = {
     'BGS1': '#c20344',
 }
 
+def data_age(name):
+    """Âge (en secondes) de la dernière mise à jour réussie d'un jeu de données, None si jamais chargé."""
+    t = cache['last_update'].get(name)
+    return None if t is None else time.time() - t
+
 # --- Fonctions de chargement des données avec cache ---
 def get_json_retry(name, url, timeout=TIMEOUT_DATA, tries=None):
     """GET avec nouvelles tentatives (Grand Lyon répond souvent en timeout). Renvoie le JSON ou None."""
@@ -398,6 +404,8 @@ def fetch_with_cache(endpoint_name, url, fetch_func=None):
         with measure(f"fetch {endpoint_name}"):
             data = get_json_retry(endpoint_name, url)
             if data is None:
+                cache['last_error'][endpoint_name] = time.time()
+                print(f"⚠ {endpoint_name} : échec du rafraîchissement, on garde l'ancien cache", flush=True)
                 return False   # on garde l'ancien cache s'il y en a un
             if endpoint_name == 'parkings_tr' and isinstance(data, dict) and isinstance(data.get('values'), list):
                 if cache['parkings_tr'] is None and data['values']:
@@ -1190,7 +1198,9 @@ def initial_load():
 
 # --- Fonction de rafraîchissement périodique du cache ---
 def refresh_cache():
-    """Rafraîchit chaque donnée à son rythme : les Vélo'v changent vite, les arrêts presque jamais"""
+    """Rafraîchit chaque donnée à son rythme : les Vélo'v changent vite, les arrêts presque jamais.
+    CHAQUE jeu de données a son propre thread : avant, tout passait par une seule boucle, donc un
+    chargement lent (stops, covoit, lines...) bloquait le rafraîchissement du trafic pendant des minutes."""
     every = {'parkings_tr': 60, 'velov': 60, 'traffic': 60, 'accessibility': 120, 'parkings': 3600, 'stops': 3600, 'lines': 24 * 3600, 'covoit': 24 * 3600}
     urls = {
         'traffic': "https://data.grandlyon.com/fr/datapusher/ws/rdata/tcl_sytral.tclalertetrafic_2/all.json?maxfeatures=-1&start=1",
@@ -1199,31 +1209,42 @@ def refresh_cache():
         'stops': "https://data.grandlyon.com/fr/datapusher/ws/rdata/tcl_sytral.tclarret/all.json?maxfeatures=-1&start=1",
         'parkings_tr': PARKINGS_TR_URL,
     }
-    last = {name: time.time() for name in every}
-    tried = {name: 0 for name in every}
-    while True:
-        time.sleep(5)
-        now = time.time()
-        for name, delay in every.items():
+
+    def worker(name, delay):
+        last = time.time()
+        tried = 0
+        while True:
+            time.sleep(5)
+            now = time.time()
             if name in ('lines', 'covoit') and not initial_done.is_set():
                 continue
             empty = cache[name] is None
             if empty:
-                if now - tried[name] < 15 or fetch_locks[name].locked():
+                # jeux lourds jamais chargés : on réessaie, mais pas plus d'une fois par minute
+                wait = 15 if name == 'traffic' else 60
+                if now - tried < wait or fetch_locks[name].locked():
                     continue
-            elif now - last[name] < delay:
+            elif now - last < delay:
                 continue
             elif name in ('velov', 'parkings_tr', 'accessibility') and now - last_hit.get(name, 0) > 300:
                 continue
-            tried[name] = last[name] = time.time()
-            if name == 'parkings':
-                fetch_parkings()
-            elif name == 'lines':
-                fetch_lines()
-            elif name == 'covoit':
-                fetch_covoit()
-            else:
-                fetch_with_cache(name, urls[name])
+            tried = last = time.time()
+            try:
+                if name == 'parkings':
+                    fetch_parkings()
+                elif name == 'lines':
+                    fetch_lines()
+                elif name == 'covoit':
+                    fetch_covoit()
+                else:
+                    fetch_with_cache(name, urls[name])
+            except Exception as e:
+                print(f"✗ refresh {name} : {e}", flush=True)
+
+    for name, delay in every.items():
+        threading.Thread(target=worker, args=(name, delay), daemon=True, name=f"refresh-{name}").start()
+    while True:   # ce thread-ci ne sert plus qu'à rester vivant (start_background l'attend pas, mais on garde la forme)
+        time.sleep(3600)
 
 # --- Le site lui-même : index.html à la racine de l'adresse du service (seulement ces fichiers, jamais main.py ni le reste du dossier) ---
 SITE_DIR = os.path.dirname(os.path.abspath(__file__))
@@ -1286,7 +1307,8 @@ def api_mem():
 
 @app.route('/ping')
 def ping():
-    return 'OK'
+    age = data_age('traffic')
+    return 'OK' + ('' if age is None else f' (trafic mis à jour il y a {int(age)} s)')
 
 _started = False
 
