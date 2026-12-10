@@ -1307,13 +1307,13 @@ def site_file(name=''):
 def diag():
     import socket
     out = {}
-    for host in ('data.grandlyon.com', 'api.github.com'):
+    for host in ('data.grandlyon.com', 'download.data.grandlyon.com', 'api.github.com'):
         t0 = time.time()
         try:
             out['dns ' + host] = {'ip': socket.gethostbyname(host), 'ms': round((time.time() - t0) * 1000)}
         except Exception as e:
             out['dns ' + host] = {'erreur': str(e)}
-    for name, url in (('grandlyon', 'https://data.grandlyon.com/'), ('grandlyon (avec identifiants)', 'https://data.grandlyon.com/fr/datapusher/ws/rdata/tcl_sytral.tclparcrelaistr/all.json?maxfeatures=1&start=1'),
+    for name, url in (('grandlyon', 'https://data.grandlyon.com/'), ('download.grandlyon', 'https://download.data.grandlyon.com/'), ('grandlyon (avec identifiants)', 'https://data.grandlyon.com/fr/datapusher/ws/rdata/tcl_sytral.tclparcrelaistr/all.json?maxfeatures=1&start=1'),
                       ('github', 'https://api.github.com/'), ('ip sortante', 'https://api.ipify.org')):
         t0 = time.time()
         try:
