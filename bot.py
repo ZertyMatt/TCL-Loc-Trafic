@@ -30,31 +30,6 @@ from telegram.ext import (
     TypeHandler,
 )
 
-import socket, requests
-
-def diag_reseau():
-    print("🔎 DIAG RÉSEAU")
-    try:
-        print("  IP sortante :", requests.get("https://api.ipify.org", timeout=8).text)
-    except Exception as e:
-        print("  IP sortante : échec", e)
-    for fam, nom in ((socket.AF_INET, "IPv4"), (socket.AF_INET6, "IPv6")):
-        try:
-            infos = socket.getaddrinfo("data.grandlyon.com", 443, fam, socket.SOCK_STREAM)
-            ip = infos[0][4][0]
-            s = socket.create_connection((ip, 443), timeout=8)
-            s.close()
-            print(f"  {nom} {ip} : connexion OK")
-        except Exception as e:
-            print(f"  {nom} : {e}")
-    try:
-        r = requests.get("https://data.grandlyon.com", timeout=10)
-        print("  HTTP :", r.status_code)
-    except Exception as e:
-        print("  HTTP : échec", type(e).__name__)
-
-diag_reseau()
-
 load_dotenv()
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
@@ -511,7 +486,19 @@ def _warn_if_stale(who: str) -> None:
     if age is None:
         log.warning("[%s] aucune donnée trafic chargée depuis le démarrage", who)
     elif age > STALE_WARN_SECONDS:
-        log.warning("[%s] données trafic périmées : dernière mise à jour réussie il y a %d s (Grand Lyon injoignable ? identifiants ?)", who, age)
+        log.warning("[%s] données trafic périmées : dernière mise à jour réussie il y a %d s (Grand Lyon injoignable ou IP bloquée ?)", who, age)
+
+
+def _stale_notice() -> str:
+    """Avertissement à placer devant une réponse quand les données trafic sont vieilles."""
+    age = _traffic_age()
+    if age is None:
+        return "⚠️ Les données trafic n'ont pas pu être chargées : cette réponse peut être vide ou incomplète.\n\n"
+    if age > STALE_WARN_SECONDS:
+        h, m = divmod(int(age // 60), 60)
+        duree = f"{h} h {m:02d} min" if h else f"{m} min"
+        return f"⚠️ Données non mises à jour depuis {duree} (source Grand Lyon injoignable).\n\n"
+    return ""
 
 
 async def initialize_baseline() -> bool:
@@ -877,13 +864,13 @@ async def traffic(interaction: discord.Interaction, ligne: str = None):
     if not matching:
         lignes_str = ", ".join(sorted(lignes_cibles))
         await interaction.followup.send(
-            f"Aucune perturbation en cours pour : **{lignes_str}** ✅",
+            f"{_stale_notice()}Aucune perturbation en cours pour : **{lignes_str}** ✅",
             ephemeral=True,
         )
         return
 
-    for chunk in _format_disruptions_grouped(matching):
-        await interaction.followup.send(chunk, ephemeral=True)
+    for i, chunk in enumerate(_format_disruptions_grouped(matching)):
+        await interaction.followup.send((_stale_notice() if i == 0 else "") + chunk, ephemeral=True)
 
 
 @tree.command(
@@ -903,7 +890,7 @@ async def lines_cmd(interaction: discord.Interaction):
         return
 
     if not disruptions:
-        await interaction.followup.send("Aucune perturbation en cours sur le réseau ✅", ephemeral=True)
+        await interaction.followup.send(_stale_notice() + "Aucune perturbation en cours sur le réseau ✅", ephemeral=True)
         return
 
     grouped: dict[str, list[str]] = {cat: [] for cat in _CATEGORY_ORDER}
@@ -916,7 +903,7 @@ async def lines_cmd(interaction: discord.Interaction):
             lignes_str = ", ".join(sorted(grouped[cat], key=_natural_sort_key))
             parts.append(f"\n**{cat}**\n{lignes_str}")
 
-    message = "\n".join(parts)
+    message = _stale_notice() + "\n".join(parts)
     if len(message) > 1900:
         # Garde-fou si un jour trop de lignes sont perturbées à la fois pour
         # tenir dans un seul message Discord.
@@ -987,6 +974,7 @@ _NO_PREVIEW = LinkPreviewOptions(is_disabled=True)
 
 tg_app: Application | None = None
 _tg_seen: set[str] = set()  # perturbations déjà envoyées (mémoire uniquement)
+_tg_baseline_done = False   # tant que False, on ne poste rien (sinon tout serait « nouveau »)
 
 
 # ---------- Abonnements : en mémoire + message épinglé DANS la conversation ----------
@@ -1167,12 +1155,12 @@ async def send_traffic(context, chat_id: int, lignes: set[str], single: str | No
 
     if not matching:
         lignes_str = ", ".join(sorted(lignes, key=_natural_sort_key))
-        await tg_send(context.bot, chat_id, f"Aucune perturbation en cours pour : **{lignes_str}** ✅", markup)
+        await tg_send(context.bot, chat_id, f"{_stale_notice()}Aucune perturbation en cours pour : **{lignes_str}** ✅", markup)
         return
 
     chunks = _format_disruptions_grouped(matching, max_len=TG_MAX_LEN)
     for i, chunk in enumerate(chunks):
-        await tg_send(context.bot, chat_id, chunk, markup if i == len(chunks) - 1 else None)
+        await tg_send(context.bot, chat_id, (_stale_notice() if i == 0 else "") + chunk, markup if i == len(chunks) - 1 else None)
 
 
 async def cmd_traffic(update: Update, context: ContextTypes.DEFAULT_TYPE):
@@ -1278,7 +1266,7 @@ async def send_lines(bot_, chat_id: int) -> None:
         return
 
     if not disruptions:
-        await tg_send(bot_, chat_id, "Aucune perturbation en cours sur le réseau ✅")
+        await tg_send(bot_, chat_id, _stale_notice() + "Aucune perturbation en cours sur le réseau ✅")
         return
 
     perturbees = {d["ligne"] for d in disruptions}
@@ -1295,7 +1283,7 @@ async def send_lines(bot_, chat_id: int) -> None:
     cliquables = [l for l in sorted(perturbees, key=_line_sort_key) if not VALID_LINES or l in VALID_LINES]
     boutons = [InlineKeyboardButton(l, callback_data=f"t:{l}") for l in cliquables[:90]]
     rows = [boutons[i:i + 5] for i in range(0, len(boutons), 5)]
-    await tg_send(bot_, chat_id, "\n".join(parts), InlineKeyboardMarkup(rows) if rows else None)
+    await tg_send(bot_, chat_id, _stale_notice() + "\n".join(parts), InlineKeyboardMarkup(rows) if rows else None)
 
 
 # ---------- Menu à boutons ----------
@@ -1476,6 +1464,7 @@ def _channel_id():
 
 async def tg_initialize_baseline() -> None:
     """À chaque démarrage : mémorise l'existant sans le poster (pas de spam)."""
+    global _tg_baseline_done
     try:
         disruptions = await fetch_disruptions()
     except Exception as error:
@@ -1483,6 +1472,7 @@ async def tg_initialize_baseline() -> None:
         return
     _tg_seen.clear()
     _tg_seen.update(d["id"] for d in disruptions)
+    _tg_baseline_done = True
     log.info("Initialisation Telegram : %d perturbations existantes ignorées.", len(_tg_seen))
 
 
@@ -1495,6 +1485,15 @@ async def tg_check_updates(app: Application) -> None:
         return
 
     _warn_if_stale("telegram")
+    global _tg_baseline_done
+    if not _tg_baseline_done:
+        # Baseline ratée au démarrage (Grand Lyon injoignable) : on la fait maintenant,
+        # sans rien poster, pour ne pas envoyer toutes les perturbations d'un coup.
+        _tg_seen.clear()
+        _tg_seen.update(d["id"] for d in disruptions)
+        _tg_baseline_done = True
+        log.info("Baseline Telegram faite en différé : %d perturbations ignorées.", len(_tg_seen))
+        return
     new = [d for d in disruptions if d["id"] not in _tg_seen]
     _stats["tg_cycle"] = time.time()
     _tg_seen.clear()
@@ -1619,9 +1618,9 @@ async def start_telegram() -> None:
 
 async def main_async() -> None:
     tclsite.start_background()
-    await asyncio.to_thread(tclsite.loaded_events['traffic'].wait, 90)
+    await asyncio.to_thread(tclsite.loaded_events['traffic'].wait, 20)
     if tclsite.cache["traffic"] is None:
-        log.warning("Données trafic toujours indisponibles après 90 s (accès Grand Lyon ? voir /api/diag)")
+        log.warning("Données trafic toujours indisponibles après 20 s (Grand Lyon injoignable ou IP bloquée ? voir /api/diag) : le bot démarre quand même")
 
     await start_telegram()
 
