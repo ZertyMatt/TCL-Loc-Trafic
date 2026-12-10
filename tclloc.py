@@ -1300,7 +1300,17 @@ def site_file(name=''):
     if not f or not os.path.exists(os.path.join(SITE_DIR, f)):
         abort(404)
     return send_from_directory(SITE_DIR, f)
-
+# --- Zone de test ---
+@app.route('/api/test-traces')
+def test_traces():
+    r = http.get(
+        "https://data.grandlyon.com/geoserver/sytral/ows"
+        "?SERVICE=WFS&VERSION=2.0.0&request=GetFeature"
+        "&typename=sytral:tcl_sytral.tcllignebus_2_0_0"
+        "&outputFormat=application/json&SRSNAME=EPSG:4171&count=1",
+        timeout=(5, 60),
+    )
+    return jsonify({"status": r.status_code, "debut": r.text[:500]})
 
 # --- Diagnostic réseau : à ouvrir sur le Space (/api/diag) quand les données ne se chargent pas ---
 @app.route('/api/diag')
