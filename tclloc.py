@@ -170,8 +170,49 @@ USER = os.environ.get('GRAND_LYON_USER')
 PASS = os.environ.get('GRAND_LYON_PASSWORD')
 
 # --- Session HTTP réutilisée (connexion gardée ouverte = requêtes plus rapides) ---
-http = requests.Session()
+# Relais optionnel (Cloudflare Worker) : si l'IP de l'hébergeur est bloquée par Grand Lyon,
+# définir GRANDLYON_RELAY (ex. https://tcl-relay.xxx.workers.dev) et GRANDLYON_RELAY_KEY.
+# Sans GRANDLYON_RELAY, comportement inchangé (appels directs).
+RELAY = os.environ.get('GRANDLYON_RELAY', '').strip().rstrip('/')
+RELAY_KEY = os.environ.get('GRANDLYON_RELAY_KEY', '')
+_DL = 'https://download.data.grandlyon.com/'
+_DATA = 'https://data.grandlyon.com/'
+
+
+class _RelaySession(requests.Session):
+    def request(self, method, url, *args, **kwargs):
+        if RELAY:
+            if url.startswith(_DL):
+                url = RELAY + '/dl/' + url[len(_DL):]
+            elif url.startswith(_DATA):
+                url = RELAY + '/' + url[len(_DATA):]
+            headers = dict(kwargs.get('headers') or {})
+            headers['X-Relay-Key'] = RELAY_KEY
+            kwargs['headers'] = headers
+        return super().request(method, url, *args, **kwargs)
+
+
+http = _RelaySession()
 http.auth = (USER, PASS)
+
+
+# --- Adresses des jeux de données : urls.json (à côté de ce fichier). Absent ou incomplet : valeurs par défaut du code. ---
+def _load_urls():
+    try:
+        with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), 'urls.json'), encoding='utf-8') as f:
+            return json.load(f)
+    except Exception as e:
+        print(f"ℹ urls.json non chargé ({type(e).__name__}) : adresses par défaut")
+        return {}
+
+
+_URLS = _load_urls()
+
+
+def U(key, default):
+    """Adresse de `key` dans urls.json, sinon `default`."""
+    v = _URLS.get(key)
+    return v if isinstance(v, str) and v else default
 TIMEOUT_DATA = (5, 60)   # (connexion, lecture) : tclarret/all.json est lourd, Grand Lyon peut être lent
 TIMEOUT_BUS = (5, 20)
 RETRIES = 3
@@ -337,7 +378,7 @@ def get_json_retry(name, url, timeout=TIMEOUT_DATA, tries=None):
     return None
 
 # --- Parcs relais en temps réel (Grand Lyon : tclparcrelaistr) : places libres, état, heure de mise à jour ---
-PARKINGS_TR_URL = ("https://data.grandlyon.com/fr/datapusher/ws/rdata/tcl_sytral.tclparcrelaistr/all.json"
+PARKINGS_TR_URL = U('parkings_tr', "https://data.grandlyon.com/fr/datapusher/ws/rdata/tcl_sytral.tclparcrelaistr/all.json"
                    "?maxfeatures=-1&start=1&filename=parcs-relais-reseau-transports-commun-lyonnais-disponibilites-temps-reel&sortby=gid")
 # Noms de champs possibles (le jeu peut les nommer différemment selon les versions)
 PR_LIBRES_KEYS = ('nb_tot_place_dispo', 'nb_places_libres', 'places_libres', 'nbplaceslibres', 'nb_places_disponibles', 'places_disponibles',
@@ -424,12 +465,12 @@ def fetch_with_cache(endpoint_name, url, fetch_func=None):
         lock.release()
 
 def fetch_parkings():
-    url_geo = (
+    url_geo = U('parkings', (
         "https://data.grandlyon.com/geoserver/sytral/ows"
         "?SERVICE=WFS&VERSION=2.0.0&request=GetFeature"
         "&typename=sytral:tcl_sytral.tclparcrelaisst"
         "&outputFormat=application/json&SRSNAME=EPSG:4171&sortBy=gid"
-    )
+    ))
     if not fetch_locks['parkings'].acquire(blocking=False):
         return None
     try:
@@ -526,12 +567,12 @@ def load_line_family(kind, meta_name, wfs_name):
     """Charge une famille (bus, tram, métro) en flux : une seule feature en mémoire à la fois."""
     with measure(f"lines/{kind} (total)"):
         meta = get_json_retry(f'lines-{kind}-meta',
-            f"https://data.grandlyon.com/fr/datapusher/ws/rdata/tcl_sytral.{meta_name}/all.json?maxfeatures=-1&start=1")
+            U('lines_meta', "https://data.grandlyon.com/fr/datapusher/ws/rdata/tcl_sytral.{meta}/all.json?maxfeatures=-1&start=1").format(meta=meta_name))
         info = {v.get('code_trace'): v for v in (meta or {}).get('values', [])}
         del meta
 
-        url = ("https://data.grandlyon.com/geoserver/sytral/ows?SERVICE=WFS&VERSION=2.0.0&request=GetFeature"
-               f"&typename=sytral:tcl_sytral.{wfs_name}&outputFormat=application/json&SRSNAME=EPSG:4171")
+        url = U('lines_wfs', "https://data.grandlyon.com/geoserver/sytral/ows?SERVICE=WFS&VERSION=2.0.0&request=GetFeature"
+               "&typename=sytral:tcl_sytral.{wfs}&outputFormat=application/json&SRSNAME=EPSG:4171").format(wfs=wfs_name)
         with measure(f"lines/{kind} téléchargement + parse en flux"):
             tmp = download_tmp(url, (5, 180))
             if tmp is None:
@@ -593,12 +634,12 @@ def fetch_lines():
         lock.release()
 
 # --- En Covoit' Lignes : arrêts + lignes (datapusher), tracés (WFS, sinon GTFS) et horaires théoriques (GTFS) ---
-DP_URL = "https://data.grandlyon.com/fr/datapusher/ws/rdata/"
+DP_URL = U('covoit_dp', "https://data.grandlyon.com/fr/datapusher/ws/rdata/")
 COVOIT_ARRETS_URL = DP_URL + "tcl_sytral.covoiturage_arret/all.json?maxfeatures=-1&start=1&sortby=gid"
 COVOIT_LIGNES_URL = DP_URL + "tcl_sytral.covoiturage_ligne/all.json?maxfeatures=-1&start=1&sortby=gid"
-COVOIT_WFS_URL = ("https://data.grandlyon.com/geoserver/sytral/ows?SERVICE=WFS&VERSION=2.0.0&request=GetFeature"
+COVOIT_WFS_URL = U('covoit_wfs', "https://data.grandlyon.com/geoserver/sytral/ows?SERVICE=WFS&VERSION=2.0.0&request=GetFeature"
                   "&typename=sytral:tcl_sytral.covoiturage_ligne&outputFormat=application/json&SRSNAME=EPSG:4171")
-COVOIT_GTFS_URL = "https://download.data.grandlyon.com/files/rdata/tcl_sytral.covoituragetheorique/gtfs_covoit.zip"
+COVOIT_GTFS_URL = U('covoit_gtfs', "https://download.data.grandlyon.com/files/rdata/tcl_sytral.covoituragetheorique/gtfs_covoit.zip")
 # Sources possibles pour la géométrie des lignes (la première qui donne des tracés est retenue)
 COVOIT_GEO_SOURCES = [
     ("WFS geoserver", COVOIT_WFS_URL),
@@ -937,7 +978,7 @@ def cached_response(name, empty):
 
 def fetch_buses():
     """Appelle Grand Lyon et renvoie la liste nettoyée des véhicules (lève une exception en cas d'échec)."""
-    url = "https://data.grandlyon.com/siri-lite/2.0/vehicle-monitoring.json"
+    url = U('bus_siri', "https://data.grandlyon.com/siri-lite/2.0/vehicle-monitoring.json")
     r = http.get(url, timeout=TIMEOUT_BUS)
     if r.status_code != 200:
         raise RuntimeError(f"Erreur API Bus {r.status_code}")
@@ -1060,7 +1101,7 @@ def get_stops_cached():
 
 # --- Prochains passages aux arrêts (Grand Lyon : tclpassagearret) : temps réel (type E) et théorique (type T) ---
 # Une ligne par passage : id = identifiant de l'arrêt, ligne, direction = destination, heurepassage, type E/T, idtarretdestination
-PASSAGES_URL = "https://data.grandlyon.com/fr/datapusher/ws/rdata/tcl_sytral.tclpassagearret/all.json?maxfeatures=-1&start=1"
+PASSAGES_URL = U('passages', "https://data.grandlyon.com/fr/datapusher/ws/rdata/tcl_sytral.tclpassagearret/all.json?maxfeatures=-1&start=1")
 PASSAGES_EVERY = 60   # secondes : le jeu est mis à jour chaque minute, on ne le redemande pas plus souvent
 # Codes de ligne du jeu de passages -> numéro affiché (bus)
 PASSAGE_LINES = {'4133': '243', '5001': '231', '2004': '240', '5003': '218', '3086': '245', '3084': '165'}
@@ -1132,10 +1173,10 @@ def initial_load():
     mem_mark("chargement initial : début")
 
     endpoints = [
-        ('traffic', 'https://data.grandlyon.com/fr/datapusher/ws/rdata/tcl_sytral.tclalertetrafic_2/all.json?maxfeatures=-1&start=1'),
-        ('accessibility', 'https://data.grandlyon.com/fr/datapusher/ws/rdata/tcl_sytral.tclalerteaccessibilite/all.json?maxfeatures=-1&start=1'),
-        ('velov', 'https://data.grandlyon.com/fr/datapusher/ws/rdata/jcd_jcdecaux.jcdvelov/all.json?maxfeatures=-1&start=1&filename=stations-velo-v-metropole-lyon-disponibilites-temps-reel&sortby=gid'),
-        ('stops', 'https://data.grandlyon.com/fr/datapusher/ws/rdata/tcl_sytral.tclarret/all.json?maxfeatures=-1&start=1'),
+        ('traffic', U('traffic', 'https://data.grandlyon.com/fr/datapusher/ws/rdata/tcl_sytral.tclalertetrafic_2/all.json?maxfeatures=-1&start=1')),
+        ('accessibility', U('accessibility', 'https://data.grandlyon.com/fr/datapusher/ws/rdata/tcl_sytral.tclalerteaccessibilite/all.json?maxfeatures=-1&start=1')),
+        ('velov', U('velov_initial', 'https://data.grandlyon.com/fr/datapusher/ws/rdata/jcd_jcdecaux.jcdvelov/all.json?maxfeatures=-1&start=1&filename=stations-velo-v-metropole-lyon-disponibilites-temps-reel&sortby=gid')),
+        ('stops', U('stops', 'https://data.grandlyon.com/fr/datapusher/ws/rdata/tcl_sytral.tclarret/all.json?maxfeatures=-1&start=1')),
         ('parkings_tr', PARKINGS_TR_URL)
     ]
 
@@ -1203,10 +1244,10 @@ def refresh_cache():
     chargement lent (stops, covoit, lines...) bloquait le rafraîchissement du trafic pendant des minutes."""
     every = {'parkings_tr': 60, 'velov': 60, 'traffic': 60, 'accessibility': 120, 'parkings': 3600, 'stops': 3600, 'lines': 24 * 3600, 'covoit': 24 * 3600}
     urls = {
-        'traffic': "https://data.grandlyon.com/fr/datapusher/ws/rdata/tcl_sytral.tclalertetrafic_2/all.json?maxfeatures=-1&start=1",
-        'accessibility': "https://data.grandlyon.com/fr/datapusher/ws/rdata/tcl_sytral.tclalerteaccessibilite/all.json?maxfeatures=-1&start=1",
-        'velov': "https://data.grandlyon.com/fr/datapusher/ws/rdata/jcd_jcdecaux.jcdvelov/all.json?maxfeatures=-1&start=1",
-        'stops': "https://data.grandlyon.com/fr/datapusher/ws/rdata/tcl_sytral.tclarret/all.json?maxfeatures=-1&start=1",
+        'traffic': U('traffic', "https://data.grandlyon.com/fr/datapusher/ws/rdata/tcl_sytral.tclalertetrafic_2/all.json?maxfeatures=-1&start=1"),
+        'accessibility': U('accessibility', "https://data.grandlyon.com/fr/datapusher/ws/rdata/tcl_sytral.tclalerteaccessibilite/all.json?maxfeatures=-1&start=1"),
+        'velov': U('velov', "https://data.grandlyon.com/fr/datapusher/ws/rdata/jcd_jcdecaux.jcdvelov/all.json?maxfeatures=-1&start=1"),
+        'stops': U('stops', "https://data.grandlyon.com/fr/datapusher/ws/rdata/tcl_sytral.tclarret/all.json?maxfeatures=-1&start=1"),
         'parkings_tr': PARKINGS_TR_URL,
     }
 

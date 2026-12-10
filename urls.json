@@ -1,0 +1,16 @@
+{
+  "traffic":        "https://data.grandlyon.com/fr/datapusher/ws/rdata/tcl_sytral.tclalertetrafic_2/all.json?maxfeatures=-1&start=1",
+  "accessibility":  "https://data.grandlyon.com/fr/datapusher/ws/rdata/tcl_sytral.tclalerteaccessibilite/all.json?maxfeatures=-1&start=1",
+  "velov_initial":  "https://data.grandlyon.com/fr/datapusher/ws/rdata/jcd_jcdecaux.jcdvelov/all.json?maxfeatures=-1&start=1&filename=stations-velo-v-metropole-lyon-disponibilites-temps-reel&sortby=gid",
+  "velov":          "https://data.grandlyon.com/fr/datapusher/ws/rdata/jcd_jcdecaux.jcdvelov/all.json?maxfeatures=-1&start=1",
+  "stops":          "https://data.grandlyon.com/fr/datapusher/ws/rdata/tcl_sytral.tclarret/all.json?maxfeatures=-1&start=1",
+  "parkings_tr":    "https://data.grandlyon.com/fr/datapusher/ws/rdata/tcl_sytral.tclparcrelaistr/all.json?maxfeatures=-1&start=1&filename=parcs-relais-reseau-transports-commun-lyonnais-disponibilites-temps-reel&sortby=gid",
+  "parkings":       "https://data.grandlyon.com/geoserver/sytral/ows?SERVICE=WFS&VERSION=2.0.0&request=GetFeature&typename=sytral:tcl_sytral.tclparcrelaisst&outputFormat=application/json&SRSNAME=EPSG:4171&sortBy=gid",
+  "passages":       "https://data.grandlyon.com/fr/datapusher/ws/rdata/tcl_sytral.tclpassagearret/all.json?maxfeatures=-1&start=1",
+  "bus_siri":       "https://data.grandlyon.com/siri-lite/2.0/vehicle-monitoring.json",
+  "lines_meta":     "https://data.grandlyon.com/fr/datapusher/ws/rdata/tcl_sytral.{meta}/all.json?maxfeatures=-1&start=1",
+  "lines_wfs":      "https://data.grandlyon.com/geoserver/sytral/ows?SERVICE=WFS&VERSION=2.0.0&request=GetFeature&typename=sytral:tcl_sytral.{wfs}&outputFormat=application/json&SRSNAME=EPSG:4171",
+  "covoit_dp":      "https://data.grandlyon.com/fr/datapusher/ws/rdata/",
+  "covoit_wfs":     "https://data.grandlyon.com/geoserver/sytral/ows?SERVICE=WFS&VERSION=2.0.0&request=GetFeature&typename=sytral:tcl_sytral.covoiturage_ligne&outputFormat=application/json&SRSNAME=EPSG:4171",
+  "covoit_gtfs":    "https://download.data.grandlyon.com/files/rdata/tcl_sytral.covoituragetheorique/gtfs_covoit.zip"
+}
