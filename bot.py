@@ -30,6 +30,31 @@ from telegram.ext import (
     TypeHandler,
 )
 
+import socket, requests
+
+def diag_reseau():
+    print("🔎 DIAG RÉSEAU")
+    try:
+        print("  IP sortante :", requests.get("https://api.ipify.org", timeout=8).text)
+    except Exception as e:
+        print("  IP sortante : échec", e)
+    for fam, nom in ((socket.AF_INET, "IPv4"), (socket.AF_INET6, "IPv6")):
+        try:
+            infos = socket.getaddrinfo("data.grandlyon.com", 443, fam, socket.SOCK_STREAM)
+            ip = infos[0][4][0]
+            s = socket.create_connection((ip, 443), timeout=8)
+            s.close()
+            print(f"  {nom} {ip} : connexion OK")
+        except Exception as e:
+            print(f"  {nom} : {e}")
+    try:
+        r = requests.get("https://data.grandlyon.com", timeout=10)
+        print("  HTTP :", r.status_code)
+    except Exception as e:
+        print("  HTTP : échec", type(e).__name__)
+
+diag_reseau()
+
 load_dotenv()
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
