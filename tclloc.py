@@ -416,7 +416,7 @@ def clean_parking_tr(v):
         occ = _pr_num(_pr_first(d, PR_OCCUPEES_KEYS))
         if occ is not None:
             libres = max(cap - occ, 0)
-        maj = d.get('last_update') or d.get('last_update_fme') or d.get('derniere_maj')
+    maj = d.get('last_update') or d.get('last_update_fme') or d.get('derniere_maj')
     return {
         'id': None if d.get('id') is None else str(d.get('id')),
         'nom': d.get('nom') or d.get('libelle'),
