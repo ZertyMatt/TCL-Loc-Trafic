@@ -675,6 +675,9 @@ img[loading=lazy].img-ok { opacity: 1; }
 .bp-label { font-size: 12px; font-weight: 600; color: var(--text-secondary); }
 .bp-chip { font-size: 11px; font-weight: 700; padding: 3px 10px; border-radius: 20px; }
 .bp-ok { background: rgba(157,182,137,0.12); color: #9DB689; } .bp-late { background: rgba(253,117,115,0.12); color: #FD7573; }
+.bp-early { background: rgba(145,166,217,0.14); color: #91A6D9; }
+.bp-err { display: flex; align-items: flex-start; gap: 8px; margin: 8px 0 4px; padding: 8px 10px; border-radius: 12px; font-size: 12px; font-weight: 600; line-height: 1.3; background: rgba(253,117,115,0.14); color: #FD7573; }
+.bp-err i { font-size: 16px; flex-shrink: 0; }
 .bp-dest { font-size: 18px; font-weight: 700; line-height: 1.25; margin: 4px 0 14px; }
 .bp-veh { background: var(--glass-bg-light); border-radius: 16px; padding: 12px; display: flex; flex-direction: column; gap: 10px; }
 .bp-model { display: flex; align-items: center; gap: 8px; font-size: 13px; font-weight: 600; }
@@ -802,7 +805,7 @@ img[loading=lazy].img-ok { opacity: 1; }
 <div class="credits-section"><h3><i class="ti ti-database"></i>Sources de données</h3><p>Données fournies par <a href="https://data.grandlyon.com" target="_blank">data.grandlyon.com</a></p></div>
 <div class="credits-section"><h3><i class="ti ti-map-2"></i>Cartographie</h3><p>© <a href="https://www.openstreetmap.org" target="_blank">OpenStreetMap</a></p></div>
 <!-- ⚠️ VERSION : à chaque modification de ce fichier, augmenter le numéro de version de +1 (ex. v1.23 → v1.24) sur la ligne juste en dessous. -->
-<div class="credits-section"><h3><i class="ti ti-code"></i>Développement</h3><p>Préversion v1.31 - Fête des Lumières 2026</p></div>
+<div class="credits-section"><h3><i class="ti ti-code"></i>Développement</h3><p>Préversion v1.32 - Calendrier de l'Avent 2026</p></div>
 </div>
 </div>
 <div id="velov-pane" class="tab-pane">
@@ -3005,8 +3008,44 @@ function busHasDirection(bus) {
  return /keolis bus lyon/i.test(ex) || /ratp/i.test(ex) && parcCategory(bus) === "tram";
 }
 
+// Retard / avance : accepte "3m15s", "-45s", "1h2m3s", "PT2M30S", "02:30", "150" (secondes), avec ou sans signe
+function delaySeconds(raw) {
+ if (raw == null) return null;
+ if (typeof raw === "number") return isFinite(raw) ? raw : null;
+ let t = String(raw).trim(), sign = 1;
+ if (!t) return null;
+ if (/avance|early/i.test(t)) { sign = -1; t = t.replace(/en\s+avance|avance|early/ig, "").trim(); }
+ else if (/retard|late/i.test(t)) { t = t.replace(/en\s+retard|retard|late/ig, "").trim(); }
+ if (/^[-−–]/.test(t)) { sign = -sign; t = t.slice(1).trim(); } else if (t[0] === "+") t = t.slice(1).trim();
+ let m = /^(?:PT)?(?:(\d+(?:[.,]\d+)?)\s*h)?\s*(?:(\d+(?:[.,]\d+)?)\s*m(?:in)?)?\s*(?:(\d+(?:[.,]\d+)?)\s*s)?$/i.exec(t);
+ if (m && (m[1] || m[2] || m[3])) {
+  const n = x => x ? parseFloat(x.replace(",", ".")) : 0;
+  return sign * (n(m[1]) * 3600 + n(m[2]) * 60 + n(m[3]));
+ }
+ m = /^(\d+):(\d{2})(?::(\d{2}))?$/.exec(t);
+ if (m) return sign * (m[3] != null ? +m[1] * 3600 + +m[2] * 60 + +m[3] : +m[1] * 60 + +m[2]);
+ if (/^\d+(?:[.,]\d+)?$/.test(t)) return sign * parseFloat(t.replace(",", "."));
+ return null;
+}
+
+// "+MM:SS" pour un retard, "-MM:SS" pour une avance ; null = à l'heure
+function fmtDelay(raw) {
+ const sec = delaySeconds(raw);
+ if (sec === null) return String(raw);
+ const r = Math.round(sec);
+ if (r === 0) return null;
+ const a = Math.abs(r), pad = x => String(x).padStart(2, "0");
+ return (r > 0 ? "+" : "-") + pad(Math.floor(a / 60)) + ":" + pad(a % 60);
+}
+
+// Véhicule noté « En commande » dans parc.json mais présent sur la carte = incohérence
+function busEnCommande(bus) {
+ const v = getParcVehicle(bus);
+ return !!(v && v.s && /en commande/i.test(v.s));
+}
+
 function busHash(bus) {
- return `${bus.lat},${bus.lon},${bus.bearing},${bus.delay},${bus.dest_code},${canonLine(bus.line)},${busHasDirection(bus) ? 1 : 0}`;
+ return `${bus.lat},${bus.lon},${bus.bearing},${bus.delay},${bus.dest_code},${canonLine(bus.line)},${busHasDirection(bus) ? 1 : 0},${busEnCommande(bus) ? 1 : 0}`;
 }
 
 const LIGNES_2XX_HORS_TRANSDEV = new Set([ "230", "232", "248" ]);
@@ -3126,7 +3165,7 @@ function busColorOf(line, bus) {
  return lineColor(line) || bus.color || (isTram ? "#10B3C5" : "#DA1A0E");
 }
 
-const busIconKey = bus => canonLine(bus.line) + "|" + (busHasDirection(bus) ? "d" + (Number(bus.bearing) || 0) : "-") + "|" + busColorOf(canonLine(bus.line), bus);
+const busIconKey = bus => canonLine(bus.line) + "|" + (busHasDirection(bus) ? "d" + (Number(bus.bearing) || 0) : "-") + "|" + busColorOf(canonLine(bus.line), bus) + (busEnCommande(bus) ? "|!" : "");
 
 function busIcon(bus) {
  const line = canonLine(bus.line);
@@ -3134,7 +3173,7 @@ function busIcon(bus) {
  const mainColor = busColorOf(line, bus);
  const modeHtml = modeIcon(line, 13);
  return L.divIcon({
-  html: `<div style="position:relative;width:36px;height:42px;transform:rotate(${rotation}deg);">\n                            ${hasDir ? `<div style="position:absolute;top:0;left:50%;transform:translateX(-50%);width:0;height:0;border-left:6px solid transparent;border-right:6px solid transparent;border-bottom:8px solid ${mainColor};"></div>` : ""}\n                            <div style="position:absolute;top:${hasDir ? 6 : 3}px;left:0;width:36px;height:36px;background:rgba(10,17,31,0.85);border-radius:10px;border:2px solid ${mainColor};display:flex;align-items:center;justify-content:center;overflow:hidden;">\n                                <div style="transform:rotate(-${rotation}deg)">${modeHtml}</div>\n                            </div>\n                        </div>`,
+  html: `<div style="position:relative;width:36px;height:42px;transform:rotate(${rotation}deg);">\n                            ${hasDir ? `<div style="position:absolute;top:0;left:50%;transform:translateX(-50%);width:0;height:0;border-left:6px solid transparent;border-right:6px solid transparent;border-bottom:8px solid ${mainColor};"></div>` : ""}\n                            <div style="position:absolute;top:${hasDir ? 6 : 3}px;left:0;width:36px;height:36px;background:rgba(10,17,31,0.85);border-radius:10px;border:2px solid ${mainColor};display:flex;align-items:center;justify-content:center;overflow:hidden;">\n                                <div style="transform:rotate(-${rotation}deg)">${modeHtml}</div>\n                            </div>\n                            ${busEnCommande(bus) ? `<div title="Erreur : véhicule en commande" style="position:absolute;top:${hasDir ? 2 : -1}px;right:-4px;width:16px;height:16px;border-radius:50%;background:#FD7573;color:#fff;font:700 11px/16px sans-serif;text-align:center;border:2px solid #0A111F;box-sizing:content-box;transform:rotate(-${rotation}deg);">!</div>` : ""}\n                        </div>`,
   className: "",
   iconSize: [ 36, 42 ],
   iconAnchor: [ 18, 21 ]
@@ -3145,10 +3184,10 @@ function busPopupHtml(bus) {
  const line = canonLine(bus.line);
  const mainColor = busColorOf(line, bus);
  const dest = getStopNameFromCode(bus.dest_code) || bus.dest_name;
- const delayOk = bus.delay === "0s";
+ const delayTxt = fmtDelay(bus.delay), delayOk = delayTxt === null, delayEarly = !delayOk && delayTxt[0] === "-", enCmd = busEnCommande(bus);
  const vehImgs = getVehicleImages(bus);
  const img = vehImgs.length ? `<img src="${vehImgs[0]}" loading="lazy" decoding="async" data-next="${vehImgs.slice(1).join("|")}" alt="" onload="this.classList.add('img-ok');imgCache.set(this.getAttribute('src'),'ok')" onerror="imgCache.set(this.getAttribute('src'),'error');var q=this.dataset.next.split('|').filter(function(u){return u&&imgCache.get(u)!=='error'});if(q.length){this.dataset.next=q.slice(1).join('|');this.src=q[0]}else{this.closest('.bp-hero').classList.add('bp-nophoto')}">` : "";
- return `<div class="bp" style="--bp-c:${mainColor}">\n                <div class="bp-hero${vehImgs.length ? "" : " bp-nophoto"}">${img}<div class="bp-logo">${lineImgHtml(line, "32px")}</div></div>\n                <div class="bp-body">\n                    <div class="bp-top"><span class="bp-label">Direction</span><span class="bp-chip ${delayOk ? "bp-ok" : "bp-late"}">${delayOk ? "À l'heure" : bus.delay}</span></div>\n                    <div class="bp-dest">${dest}</div>\n                    <div class="bp-veh">\n                        <div class="bp-model"><i class="ti ti-${/^NAVI/.test(line) ? "ship" : "bus"}"></i><span>${getVehicleType(bus)}</span><span class="bp-num"><i class="ti ti-hash"></i>${parcNumber(bus)}</span></div>\n                        ${vehicleDetailsHtml(bus)}\n                    </div>\n                </div>\n            </div>`;
+ return `<div class="bp" style="--bp-c:${mainColor}">\n                <div class="bp-hero${vehImgs.length ? "" : " bp-nophoto"}">${img}<div class="bp-logo">${lineImgHtml(line, "32px")}</div></div>\n                <div class="bp-body">\n                    ${enCmd ? '<div class="bp-err"><i class="ti ti-alert-triangle"></i><span>Erreur : ce véhicule est noté « En commande » mais il est présent sur la carte.</span></div>' : ""}\n                    <div class="bp-top"><span class="bp-label">Direction</span><span class="bp-chip ${delayOk ? "bp-ok" : delayEarly ? "bp-early" : "bp-late"}" title="${delayOk ? "" : delayEarly ? "En avance" : "En retard"}">${delayOk ? "À l'heure" : delayTxt}</span></div>\n                    <div class="bp-dest">${dest}</div>\n                    <div class="bp-veh">\n                        <div class="bp-model"><i class="ti ti-${/^NAVI/.test(line) ? "ship" : "bus"}"></i><span>${getVehicleType(bus)}</span><span class="bp-num"><i class="ti ti-hash"></i>${parcNumber(bus)}</span></div>\n                        ${vehicleDetailsHtml(bus)}\n                    </div>\n                </div>\n            </div>`;
 }
 
 // Déplace un marqueur de bus sans que son pop-up ouvert ne recadre la carte à chaque image
