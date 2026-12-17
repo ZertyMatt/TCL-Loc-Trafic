@@ -11,6 +11,7 @@ from zoneinfo import ZoneInfo
 import tclloc as tclsite
 
 import discord
+import httpx
 from discord import app_commands
 from dotenv import load_dotenv
 from telegram import (
@@ -24,6 +25,7 @@ from telegram.constants import ParseMode
 from telegram.error import BadRequest, Forbidden, TelegramError
 from telegram.ext import (
     Application,
+    ApplicationHandlerStop,
     CallbackQueryHandler,
     CommandHandler,
     ContextTypes,
@@ -963,9 +965,7 @@ async def test_last_alert(interaction: discord.Interaction):
 #  Variables :
 #    TELEGRAM_TOKEN       (obligatoire pour activer Telegram)
 #    TELEGRAM_CHANNEL_ID  (optionnel : canal/chat qui reçoit TOUTES les alertes)
-#    TELEGRAM_CHAT_IDS    (optionnel : ids de chats, séparés par des virgules, dont les
-#                          abonnements sont rechargés au démarrage — sinon un chat n'est
-#                          relu qu'à sa première interaction après un redémarrage)
+#    UPSTASH_REDIS_REST_URL / UPSTASH_REDIS_REST_TOKEN : stockage des abonnements
 #  Sans TELEGRAM_TOKEN, seul Discord démarre.
 # ======================================================================
 
@@ -977,18 +977,54 @@ _tg_seen: set[str] = set()  # perturbations déjà envoyées (mémoire uniquemen
 _tg_baseline_done = False   # tant que False, on ne poste rien (sinon tout serait « nouveau »)
 
 
-# ---------- Abonnements : en mémoire + message épinglé DANS la conversation ----------
-# Chaque chat (privé ou groupe) garde ses propres abonnements dans un message épinglé
-# "🔔 Abonnements TCL : C1, T2". Aucun canal/groupe de stockage séparé.
-# Telegram ne permet pas de lister les chats d'un bot : un chat est relu au démarrage
-# s'il figure dans TELEGRAM_CHAT_IDS, sinon à sa première interaction.
-# Dans un groupe, le bot doit pouvoir épingler des messages.
+# ---------- Abonnements : en mémoire + Upstash Redis ----------
+# Hash "tg:subs" : chat_id -> "C1,T2". Tout est chargé une fois au démarrage.
+# Variables : UPSTASH_REDIS_REST_URL et UPSTASH_REDIS_REST_TOKEN.
 
-SUBS_HEADER = "🔔 Abonnements TCL :"
+SUBS_KEY = "tg:subs"
 _subs: dict[int, list[str]] = {}   # chat_id -> lignes
-_pin_ids: dict[int, int] = {}      # chat_id -> id du message épinglé
-_loaded: set[int] = set()          # chats déjà relus depuis leur message épinglé
 _dirty: set[int] = set()           # chats à sauvegarder
+_subs_loaded = False
+_subs_lock: asyncio.Lock | None = None
+
+
+def _redis_enabled() -> bool:
+    return bool(os.environ.get("UPSTASH_REDIS_REST_URL") and os.environ.get("UPSTASH_REDIS_REST_TOKEN"))
+
+
+async def redis_cmd(*args):
+    async with httpx.AsyncClient(timeout=10) as client:
+        r = await client.post(
+            os.environ["UPSTASH_REDIS_REST_URL"],
+            headers={"Authorization": f"Bearer {os.environ['UPSTASH_REDIS_REST_TOKEN']}"},
+            json=list(args),
+        )
+        r.raise_for_status()
+        return r.json()["result"]
+
+
+async def ensure_subs() -> bool:
+    """Charge les abonnements (une fois). False si Upstash est injoignable."""
+    global _subs_loaded, _subs_lock
+    if _subs_lock is None:
+        _subs_lock = asyncio.Lock()
+    async with _subs_lock:
+        if _subs_loaded:
+            return True
+        if not _redis_enabled():
+            log.warning("Upstash non configuré : abonnements perdus au prochain redémarrage")
+            _subs_loaded = True
+            return True
+        try:
+            data = await redis_cmd("HGETALL", SUBS_KEY)  # [id, "C1,T2", id, ...]
+        except Exception as error:
+            log.warning("Chargement des abonnements impossible : %s", error)
+            return False
+        for cid, lines in zip(data[::2], data[1::2]):
+            _subs[int(cid)] = lines.split(",")
+        _subs_loaded = True
+        log.info("Abonnements chargés : %d chats", len(_subs))
+        return True
 
 
 def get_subs(chat_id: int) -> list[str]:
@@ -1003,79 +1039,34 @@ def set_subs(chat_id: int, lines: list[str]) -> None:
     _dirty.add(chat_id)
 
 
-def _subs_text(chat_id: int) -> str:
+async def _tg_save_chat(chat_id: int) -> None:
     subs = get_subs(chat_id)
-    return f"{SUBS_HEADER} {', '.join(subs) if subs else 'aucun'}"
-
-
-def _parse_subs(text: str | None) -> list[str] | None:
-    """Texte du message épinglé -> lignes, ou None si ce n'est pas notre message."""
-    if not text or not text.startswith(SUBS_HEADER):
-        return None
-    rest = text[len(SUBS_HEADER):].strip()
-    return [] if rest == "aucun" else [l for l in re.split(r"[,\s]+", rest.upper()) if l]
-
-
-async def tg_load_chat(bot_, chat_id: int) -> None:
-    """Relit le message épinglé de CE chat (une seule fois par démarrage)."""
-    if chat_id in _loaded:
-        return
-    _loaded.add(chat_id)
-    try:
-        pinned = (await bot_.get_chat(chat_id)).pinned_message
-    except TelegramError as error:
-        log.warning("Relecture des abonnements impossible pour %s : %s", chat_id, error)
-        return
-    subs = _parse_subs(pinned.text) if pinned else None
-    if subs is not None:
-        _pin_ids[chat_id] = pinned.message_id
-        if chat_id not in _subs and subs:
-            _subs[chat_id] = sorted(set(subs), key=_natural_sort_key)
-            log.info("Abonnements rechargés pour %s : %s", chat_id, ", ".join(_subs[chat_id]))
-
-
-async def _tg_save_chat(bot_, chat_id: int) -> None:
-    if not get_subs(chat_id) and chat_id not in _pin_ids:
-        return  # rien à sauvegarder, rien à effacer
-    text, mid = _subs_text(chat_id), _pin_ids.get(chat_id)
-    if mid:
-        try:
-            await bot_.edit_message_text(text, chat_id=chat_id, message_id=mid)
-            return
-        except BadRequest as error:
-            low = str(error).lower()
-            if "not modified" in low:
-                return
-            if "not found" not in low and "can't be edited" not in low:
-                raise
-    msg = await bot_.send_message(chat_id, text)
-    _pin_ids[chat_id] = msg.message_id
-    try:
-        await bot_.pin_chat_message(chat_id, msg.message_id, disable_notification=True)
-    except TelegramError:
-        log.warning("Épinglage impossible dans %s (groupe : le bot doit pouvoir épingler des messages)", chat_id)
+    if subs:
+        await redis_cmd("HSET", SUBS_KEY, str(chat_id), ",".join(subs))
+    else:
+        await redis_cmd("HDEL", SUBS_KEY, str(chat_id))
 
 
 async def tg_storage_worker(bot_) -> None:
-    """Recopie les abonnements modifiés dans le message épinglé de leur chat."""
+    """Recopie les abonnements modifiés dans Upstash."""
     while True:
-        await asyncio.sleep(3)  # regroupe les modifications rapprochées
-        while _dirty:
+        await asyncio.sleep(3)
+        while _dirty and _redis_enabled():
             cid = _dirty.pop()
             try:
-                await _tg_save_chat(bot_, cid)
-            except Forbidden:
-                pass  # bot bloqué / retiré du chat
-            except Exception:
-                log.exception("Sauvegarde des abonnements échouée (%s), nouvel essai", cid)
+                await _tg_save_chat(cid)
+            except Exception as error:
+                log.warning("Sauvegarde échouée (%s), nouvel essai : %s", cid, error)
                 _dirty.add(cid)
                 break
 
 
 async def preload(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    """Avant tout handler : charge les abonnements du chat depuis son message épinglé."""
-    if update.effective_chat:
-        await tg_load_chat(context.bot, update.effective_chat.id)
+    """Avant tout handler : on ne touche à rien tant que la base n'est pas lue."""
+    if not await ensure_subs():
+        if update.effective_chat:
+            await context.bot.send_message(update.effective_chat.id, "Base indisponible, réessaie dans un instant.")
+        raise ApplicationHandlerStop
 
 
 # ---------- Envoi : conversion Discord (**gras**) -> HTML Telegram ----------
@@ -1498,6 +1489,7 @@ async def tg_check_updates(app: Application) -> None:
     _stats["tg_cycle"] = time.time()
     _tg_seen.clear()
     _tg_seen.update(d["id"] for d in disruptions)  # purge : seulement les perturbations en cours
+    await ensure_subs()
     canal = _channel_id()
     log.info("Telegram : %d perturbations, %d nouvelles (%d chats abonnés)", len(disruptions), len(new), len(_subs))
 
@@ -1515,7 +1507,7 @@ async def tg_check_updates(app: Application) -> None:
                 _stats["tg_sent"] += 1
             if not ok and cid in _subs:
                 log.warning("Chat Telegram %s inaccessible : abonnements oubliés", cid)
-                _subs.pop(cid, None)  # chat inaccessible : on l'oublie
+                set_subs(cid, [])  # chat inaccessible : on l'oublie
             await asyncio.sleep(0.05)
 
 
@@ -1599,12 +1591,7 @@ async def start_telegram() -> None:
         await tg_app.bot.set_my_commands(TG_COMMANDS)
         tg_app.bot_data["storage_task"] = asyncio.create_task(tg_storage_worker(tg_app.bot))
 
-        # Recharge les abonnements des chats connus (sinon ils ne reviennent qu'à leur
-        # première interaction après un redémarrage, et personne ne reçoit d'alerte entre-temps)
-        for raw in os.environ.get("TELEGRAM_CHAT_IDS", "").split(","):
-            raw = raw.strip()
-            if raw.lstrip("-").isdigit():
-                await tg_load_chat(tg_app.bot, int(raw))
+        await ensure_subs()
 
         await tg_initialize_baseline()
         await tg_app.start()
