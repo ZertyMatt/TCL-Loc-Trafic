@@ -261,6 +261,12 @@ def _format_line_label(ligne: str) -> str:
     return f"Ligne {ligne}"
 
 
+def _bold_line_label(ligne: str) -> str:
+    """'T1' -> 'Tram **T1**' : seul le numéro est en gras."""
+    nom, _, num = _format_line_label(ligne).rpartition(" ")
+    return f"{nom} **{num}**".strip()
+
+
 def _html_to_discord_text(text: str) -> str:
     """Nettoie/formate un champ texte de l'API Grand Lyon pour Discord :
     - convertit les balises <a href="...">libellé</a> (guillemets simples ou
@@ -378,9 +384,9 @@ def _build_disruption_detail_text(entry: dict) -> str:
 def _build_disruption_text(entry: dict, ligne: str) -> str:
     """Texte complet d'une perturbation, avec son label de ligne en tête —
     utilisé pour les posts automatiques (une perturbation = un message)."""
-    label = _format_line_label(ligne)
+    label = _bold_line_label(ligne)
     detail = _build_disruption_detail_text(entry)
-    return f"🚦 **{label}**\n{detail}"
+    return f"🚦 {label}\n{detail}"
 
 
 # ======================================================================
@@ -798,7 +804,7 @@ def _format_disruptions_grouped(disruptions: list[dict], max_len: int = 1900) ->
 
     blocks = []
     for ligne in sorted(by_ligne, key=_natural_sort_key):
-        header = f"**Info trafic {_format_line_label(ligne)}**"
+        header = f"Info trafic {_bold_line_label(ligne)}"
         items = _merge_line_entries(by_ligne[ligne])
 
         # place réservée pour " (12/34)" dans l'en-tête et "\n\n" après lui
@@ -902,7 +908,7 @@ async def lines_cmd(interaction: discord.Interaction):
     parts = ["📋 **Lignes actuellement perturbées**"]
     for cat in _CATEGORY_ORDER:
         if grouped[cat]:
-            lignes_str = ", ".join(sorted(grouped[cat], key=_natural_sort_key))
+            lignes_str = ", ".join(f"**{l}**" for l in sorted(grouped[cat], key=_natural_sort_key))
             parts.append(f"\n**{cat}**\n{lignes_str}")
 
     message = _stale_notice() + "\n".join(parts)
@@ -1073,7 +1079,8 @@ async def preload(update: Update, context: ContextTypes.DEFAULT_TYPE):
 
 def to_html(text: str) -> str:
     text = html.escape(text, quote=False)
-    return re.sub(r"\*\*(.+?)\*\*", r"<b>\1</b>", text, flags=re.S)
+    text = re.sub(r"\*\*(.+?)\*\*", r"<b>\1</b>", text, flags=re.S)
+    return re.sub(r"`([^`\n]+)`", r"<code>\1</code>", text)
 
 
 async def tg_send(bot_, chat_id, text: str, reply_markup=None) -> bool:
@@ -1268,7 +1275,7 @@ async def send_lines(bot_, chat_id: int) -> None:
     parts = ["📋 **Lignes actuellement perturbées**"]
     for cat in _CATEGORY_ORDER:
         if grouped[cat]:
-            parts.append(f"\n**{cat}**\n" + ", ".join(sorted(grouped[cat], key=_natural_sort_key)))
+            parts.append(f"\n**{cat}**\n" + ", ".join(f"**{l}**" for l in sorted(grouped[cat], key=_natural_sort_key)))
 
     # Un bouton par ligne perturbée (max 90, limite Telegram = 100)
     cliquables = [l for l in sorted(perturbees, key=_line_sort_key) if not VALID_LINES or l in VALID_LINES]
