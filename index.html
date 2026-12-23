@@ -857,10 +857,10 @@ span.search-stats { padding:0 10px !important; letter-spacing:0; }
 <div class="tab-header">À propos</div>
 <div class="credits-content">
 <div class="credits-section"><h3><i class="ti ti-bus"></i>TCL Loc Trafic</h3><p>Application de localisation en temps réel des transports en commun lyonnais.</p></div>
-<div class="credits-section"><h3><i class="ti ti-database"></i>Sources de données</h3><p>Données fournies par <a href="https://data.grandlyon.com" target="_blank">data.grandlyon.com</a></p></div>
+<div class="credits-section"><h3><i class="ti ti-database"></i>Sources de données</h3><p>Données fournies par <a href="https://data.grandlyon.com" target="_blank">data.grandlyon.com</a><br>Viavélo : flux GBFS Ecovélo</p></div>
 <div class="credits-section"><h3><i class="ti ti-map-2"></i>Cartographie</h3><p>© <a href="https://www.openstreetmap.org" target="_blank">OpenStreetMap</a></p></div>
 <!-- ⚠️ VERSION : à chaque modification de ce fichier, augmenter le numéro de version de +1 (ex. v1.23 → v1.24) sur la ligne juste en dessous. -->
-<div class="credits-section"><h3><i class="ti ti-code"></i>Développement</h3><p>Préversion v1.40 - Calendrier de l'Avent 2026</p></div>
+<div class="credits-section"><h3><i class="ti ti-code"></i>Développement</h3><p>Préversion v1.42 - Calendrier de l'Avent 2026</p></div>
 </div>
 </div>
 <div id="velov-pane" class="tab-pane">
@@ -4498,6 +4498,95 @@ setTimeout(() => map.invalidateSize(), 200);
   map.on("moveend zoomend", syncStations);
   drawNetwork();
  })();
+})();
+</script>
+<script>
+/* ===== v1.41 : Viavélo (Villefranche), flux GBFS public d'Ecovélo ===== */
+(() => {
+ const DISCOVERY = "https://api.gbfs.v2.2.ecovelo.mobi/viavelo/gbfs.json";
+ const layer = L.layerGroup().addTo(map), markers = new Map;
+ let feeds = null, stations = [];
+ // Positions de secours (site de l'agglo de Villefranche), si le flux temps réel ne répond pas
+ const SECOURS = `Saint Exupéry|45.99042873|4.707331949|5
+Montplaisir|45.98930008|4.723873295|8
+Rue Nationale|45.99381467|4.719147389|10
+Marché couvert|45.98975421|4.714915544|10
+Gare de Villefranche Est|45.98431217|4.721514302|8
+Ampère Pasquier|45.98685316|4.731064126|5
+Béligny Condorcet|45.98228356|4.733691696|5
+Le Garet|45.99702305|4.728786744|8
+RN6 – Arnas|45.99995338|4.719378368|5
+Arnas Bourg|46.02403342|4.707708696|10
+Gleizé Mairie|45.98906342|4.696582571|9
+JB Martini – Gleizé|45.98726854|4.709754614|5
+Limas Centre|45.97513232|4.706186858|9
+Belleroche|45.98418888|4.706193507|6
+Martelet – Limas|45.97750171|4.717317152|10
+Escale – Grange du Moulin|46.027440476521114|4.699126928080221|7
+Hôpital Nord Ouest – Gleizé|46.003692840512805|4.694510275959261|13
+Gare Villefranche Ouest|45.983960347104436|4.720673384744514|20
+La Sauvagère|45.983928839358626|4.738904553232522|10
+L’Embarcadère – Jassans|45.98706019|4.753799148|10
+Limelette – Jassans|45.98474022|4.757263157|5
+Palais des Sports|45.99960574|4.710824616|5
+Promenoir|45.98500493|4.717705446|7
+Lycée Louis Armand – Gleizé|46.00103926|4.705033703|10`.split("\n").map((row, i) => {
+  const [ name, lat, lon, capacity ] = row.split("|");
+  return { station_id: "secours-" + i, name, lat: +lat, lon: +lon, capacity: +capacity, st: {} };
+ });
+ const getJson = url => fetch(url).then(r => r.ok ? r.json() : Promise.reject(r.status));
+
+ async function load() {
+  try {
+   if (!feeds) {
+    const d = (await getJson(DISCOVERY)).data;
+    const list = d.feeds || (d.fr || d.en || Object.values(d)[0]).feeds;
+    feeds = Object.fromEntries(list.map(f => [ f.name, f.url ]));
+   }
+   const [ info, status ] = await Promise.all([ getJson(feeds.station_information), getJson(feeds.station_status) ]);
+   const live = new Map(status.data.stations.map(x => [ x.station_id, x ]));
+   stations = info.data.stations.map(x => ({ ...x, st: live.get(x.station_id) || {} }));
+   draw(true);
+  } catch (e) {
+   console.warn("Viavélo indisponible :", e);
+   if (!stations.length) {
+    stations = SECOURS;
+    draw(true);
+   }
+  }
+ }
+
+ function popup(x) {
+  const bikes = x.st.num_bikes_available, docks = x.st.num_docks_available;
+  const note = bikes == null ? `<div class="bp-row"><i class="ti ti-info-circle"></i>Temps réel indisponible · capacité ${x.capacity} vélos</div>` : "";
+  return `<div class="bp bp-s" style="--bp-c:#E2001A;width:240px;">
+   <div class="bp-head"><div class="bp-tile"><i class="ti ti-bike"></i></div><div><div class="bp-kind">Viavélo</div><div class="bp-title">${covoitEsc(x.name)}</div></div></div>
+   <div class="bp-body bp-col"><div class="bp-stats">
+    <div class="bp-stat"><b>${bikes ?? "?"}</b><span>vélos</span></div>
+    <div class="bp-stat"><b>${docks ?? "?"}</b><span>places libres</span></div>
+   </div>${note}</div></div>`;
+ }
+
+ function draw(refresh) {
+  if (refresh) markers.forEach((m, id) => { if (!m.isPopupOpen()) { layer.removeLayer(m); markers.delete(id); } });
+  const zoom = map.getZoom(), full = zoom >= VELOV_NUM_ZOOM;
+  if (layer._full !== full) { layer.clearLayers(); markers.clear(); layer._full = full; }
+  if (zoom < 13) { layer.clearLayers(); markers.clear(); return; }
+  stations.forEach(x => {
+   if (markers.has(x.station_id)) return;
+   const bikes = x.st.num_bikes_available || 0, docks = x.st.num_docks_available || 0;
+   const cap = x.capacity || bikes + docks, ll = [ x.lat, x.lon ];
+   const live = x.st.num_bikes_available != null;
+   const m = (full && live ? L.marker(ll, { icon: velovPinIcon(bikes, docks, false, cap) })
+    : L.circleMarker(ll, { radius: 8, weight: 3, color: "#FFF", fillColor: live ? velovStatusColor(bikes, cap) : "#8A93A6", fillOpacity: 1, bubblingMouseEvents: false }))
+    .bindPopup(() => popup(x), { maxWidth: 260, className: "tcl-popup" }).addTo(layer);
+   markers.set(x.station_id, m);
+  });
+ }
+
+ map.on("zoomend", () => draw(false));
+ load();
+ setInterval(() => { if (!document.hidden) load(); }, 60000);
 })();
 </script>
 </body>
