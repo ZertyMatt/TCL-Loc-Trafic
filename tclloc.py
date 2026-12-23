@@ -1289,7 +1289,32 @@ def refresh_cache():
 
 # --- Le site lui-même : index.html à la racine de l'adresse du service (seulement ces fichiers, jamais main.py ni le reste du dossier) ---
 SITE_DIR = os.path.dirname(os.path.abspath(__file__))
-SITE_FILES = {n: n for n in ('index.html', 'parc.json', 'TCL.ttf', 'manifest.json', 'sw.js', 'icon-192.png', 'icon-512.png', 'icon-maskable-512.png')}
+# --- Viavélo (Villefranche) : relais du flux GBFS, qui bloque les appels directs du navigateur (CORS) ---
+VIAVELO_URL = "https://api.gbfs.v2.2.ecovelo.mobi/viavelo/gbfs.json"
+viavelo_cache = {'t': 0, 'stations': []}
+
+@app.route('/api/viavelo')
+def get_viavelo():
+    if time.time() - viavelo_cache['t'] > 60:
+        viavelo_cache['t'] = time.time()   # même en cas d'échec, pas de nouvel essai avant 60 s
+        try:
+            get = lambda url: requests.get(url, timeout=(5, 10)).json()['data']
+            data = get(VIAVELO_URL)
+            feeds = data.get('feeds') or next(iter(data.values()))['feeds']
+            urls = {f['name']: f['url'] for f in feeds}
+            live = {s['station_id']: s for s in get(urls['station_status'])['stations']}
+            viavelo_cache['stations'] = [
+                {'station_id': s['station_id'], 'name': s['name'], 'lat': s['lat'], 'lon': s['lon'],
+                 'capacity': s.get('capacity'), 'st': live.get(s['station_id'], {})}
+                for s in get(urls['station_information'])['stations']
+            ]
+        except Exception as e:
+            print(f"⚠ Viavélo : {e}", flush=True)
+    if not viavelo_cache['stations']:
+        return jsonify(error='indisponible'), 502
+    return jsonify(stations=viavelo_cache['stations'])
+
+SITE_FILES = {n: n for n in ('index.html', 'parc.json', 'TCL.ttf', 'tcl-2027.css', 'manifest.json', 'sw.js', 'icon-192.png', 'icon-512.png', 'icon-maskable-512.png')}
 SITE_FILES[''] = 'index.html'
 
 @app.route('/')
