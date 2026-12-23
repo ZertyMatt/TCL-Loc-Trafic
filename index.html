@@ -706,6 +706,61 @@ img[loading=lazy].img-ok { opacity: 1; }
 .bp-chips { display: flex; gap: 6px; flex-wrap: wrap; align-items: center; }
 .bp-neutral { background: rgba(238,241,249,0.07); color: var(--text-secondary); }
 .bp-veh .bp-label { margin-bottom: 2px; }
+
+/* ===== v1.34 : surfaces tonales, listes groupées ===== */
+:root { --glass-bg:#0E1729; --s1:#17233A; --s2:#213252; --glass-border:transparent; --glass-border-strong:rgba(238,241,249,0.08); --text-muted:#7891C9; --shadow-float:0 16px 40px rgba(2,10,24,0.5); }
+.app-header { height:56px; padding:0 6px 0 18px; border-radius:28px; }
+.header-tabs { gap:2px; }
+.header-tab { height:44px; padding:0 16px; border-radius:22px; }
+.header-tab i { font-size:18px; }
+.header-tab:hover { background:var(--s1); }
+.header-tab.active, .header-tab.active:hover { background:#EEF1F9; color:#0A111F; }
+.leaflet-control-zoom a { width:40px !important; height:40px !important; line-height:40px !important; border:none !important; }
+#info-panel { top:80px; }
+.tab-content { border-radius:28px; }
+.tab-header { font-size:22px; letter-spacing:-0.02em; padding:20px 20px 12px; }
+.search-stats { font-size:11px; background:var(--s1); border-radius:10px; line-height:22px; }
+span.search-stats { padding:0 10px !important; letter-spacing:0; }
+.info-list { padding:0 12px 14px; }
+.info-list .info-item, .info-list .info-item:last-child { border:none; margin:3px 0; border-radius:8px; background:var(--s1); }
+.info-list .info-item:first-child { border-top-left-radius:20px; border-top-right-radius:20px; }
+.info-list .info-item:last-child { border-bottom-left-radius:20px; border-bottom-right-radius:20px; }
+.info-list .info-item.expanded { background:var(--s2); border-radius:20px; }
+.info-summary { padding:12px; gap:12px; }
+.info-summary:hover { background:var(--s2); }
+.info-line-badge { width:42px; height:42px; border:none; border-radius:14px; }
+.info-titre { font-size:13px; line-height:1.35; }
+.info-type { font-size:11px; }
+.info-detail { padding:0 14px 14px 66px; background:none; border-top:none; }
+.search-bar { padding:14px 12px 0; }
+.search-bar input { height:44px; background:var(--s1); border:none; border-radius:22px; }
+.search-bar button { height:44px; border-radius:22px; padding:0 18px; }
+.filter-bar { padding:14px 12px 4px; gap:6px; position:static; }
+.filter-bar label { position:relative; font-size:12px; padding:7px 12px; gap:6px; border:none; border-radius:12px; background:transparent; box-shadow:inset 0 0 0 1px rgba(238,241,249,0.14); }
+.filter-bar input { position:absolute; opacity:0; width:1px; height:1px; }
+.filter-bar label:has(input:checked) { background:var(--s2); box-shadow:none; color:var(--text-primary); }
+.filter-bar label:not(:has(input:checked)) .dot { opacity:0.35; }
+.filter-bar label:has(:focus-visible) { outline:2px solid #EEF1F9; outline-offset:2px; }
+.line-group-header { margin:12px 0 0; border-radius:14px; }
+.line-items { padding:10px 2px 6px; gap:8px; }
+/* survol : zone fixe, cadre et contenu se soulèvent */
+.line-item, .line-item:hover { position:relative; isolation:isolate; background:none; border:none; transform:none; padding:8px 10px; }
+.line-item::before { content:''; position:absolute; inset:0; z-index:-1; border-radius:14px; background:var(--s1); }
+.line-item::before, .line-item > * { pointer-events:none; transition:transform .18s ease, background .18s ease; }
+.line-item > img { display:block; }
+@media (hover:hover) {
+.line-item:hover::before { background:var(--s2); }
+.line-item:hover::before, .line-item:hover > * { transform:translateY(-6px) scale(1.04); }
+}
+.leaflet-popup-content-wrapper, .traffic-popup, #line-stops-chip { border-radius:28px !important; }
+.bp-stat, .bp-row { border-radius:14px; }
+@media (max-width:640px) {
+.app-header { height:52px; padding:0 4px 0 12px; }
+.header-tab { height:40px; }
+#info-panel { top:auto; }
+.tab-header { padding-top:24px; }
+.search-bar input { height:44px; }
+}
 </style><link rel="stylesheet" href="tcl-2027.css">
 </head>
 <body>
@@ -805,7 +860,7 @@ img[loading=lazy].img-ok { opacity: 1; }
 <div class="credits-section"><h3><i class="ti ti-database"></i>Sources de données</h3><p>Données fournies par <a href="https://data.grandlyon.com" target="_blank">data.grandlyon.com</a></p></div>
 <div class="credits-section"><h3><i class="ti ti-map-2"></i>Cartographie</h3><p>© <a href="https://www.openstreetmap.org" target="_blank">OpenStreetMap</a></p></div>
 <!-- ⚠️ VERSION : à chaque modification de ce fichier, augmenter le numéro de version de +1 (ex. v1.23 → v1.24) sur la ligne juste en dessous. -->
-<div class="credits-section"><h3><i class="ti ti-code"></i>Développement</h3><p>Préversion v1.33 - Calendrier de l'Avent 2026</p></div>
+<div class="credits-section"><h3><i class="ti ti-code"></i>Développement</h3><p>Préversion v1.39 - Calendrier de l'Avent 2026</p></div>
 </div>
 </div>
 <div id="velov-pane" class="tab-pane">
@@ -1077,7 +1132,7 @@ const imgCache = new Map;
   if (m = /^TB(\d+\w*)$/.exec(t)) return [ "TB", m[1] ];
   if (m = /^TN(\d+\w*)$/.exec(t)) return [ "TN", m[1] ];
   if (m = /^F(\d+)$/.exec(t)) return [ "F", m[1] ];
-  if (m = /^T([1-9])$/.exec(t)) return [ "T", m[1] ];
+  if (m = /^T(1[0-2]|[1-9])$/.exec(t)) return [ "T", m[1] ];
   if (t === "RX") return [ "T", "RX" ];
   if (m = /^C(\d+\w*)$/.exec(t)) return [ "C", m[1] ];
   if (/^[A-Z]$/.test(t)) return [ "M", t ];
@@ -1268,6 +1323,7 @@ const imgCache = new Map;
  PM["NAVI1"] = "#00A3A6";
  PM["C22EX"] = "#80682E";
  PM["TS"] = "#CFB254";
+ PM["T10"] = PM["61"];
  PM["155"] = PM.MC;
  PM["230"] = PM.T7;
  window.lineColor = function(name) {
@@ -3389,7 +3445,8 @@ function parkingPopupHtml(p) {
  const color = !hasLive ? "var(--cyan-100)" : libres === 0 ? "var(--rouge-100)" : cap && libres / cap < .1 ? "var(--orange-100)" : "var(--sauge-100)";
  const pct = hasLive && cap ? Math.min(100, Math.round((cap - libres) / cap * 100)) : null;
  const etat = tr && tr.etat ? String(tr.etat) : "";
- return `<div class="bp bp-s" style="--bp-c:${color}">\n                <div class="bp-head" style="background:color-mix(in srgb, #4763B8 32%, #0A111F);"><div class="bp-tile bp-tile-pr">${prLogoHtml(42)}</div><div><div class="bp-kind">Parc relais</div><div class="bp-title">${String(p.nom).replace(/^\s*P\s*\+\s*R\s*[-–:]?\s*/i, "")}</div></div></div>\n                <div class="bp-body bp-col">\n                    <div class="bp-stats">${hasLive ? `<div class="bp-stat" style="border:1px solid ${color};"><b style="color:${color}">${libres}</b><span><i style="display:inline-block;width:6px;height:6px;border-radius:50%;background:${color};margin-right:4px;vertical-align:middle;"></i>libres en direct</span></div>` : ""}<div class="bp-stat"><b>${cap || "?"}</b><span>capacité totale</span></div>${p.place_handi ? `<div class="bp-stat"><b>${p.place_handi}</b><span>dont PMR</span></div>` : ""}</div>\n                    ${hasLive ? "" : `<div class="bp-row"><i class="ti ti-info-circle"></i>${stale ? "Places libres non à jour (dernière mesure " + (maj.toDateString() === new Date().toDateString() ? "à " + maj.toLocaleTimeString("fr-FR", { hour: "2-digit", minute: "2-digit" }) : "le " + maj.toLocaleDateString("fr-FR")) + ")" : "Places libres en direct indisponibles"}</div>`}                    ${pct != null ? `<div><div class="bp-row bp-split" style="margin-top:0;"><span>Occupées : ${cap - libres} sur ${cap}</span><b>${pct}%</b></div><div class="bp-bar"><i style="width:${pct}%"></i></div></div>` : ""}\n                    <div class="bp-row"><i class="ti ti-clock"></i>${p.horaires || "Horaires non disponibles"}</div>\n                    <div class="bp-chips"><span class="bp-chip ${p.p_surv ? "bp-ok" : "bp-neutral"}">${p.p_surv ? "Surveillé" : "Non surveillé"}</span>${etat ? `<span class="bp-chip ${/ouvert/i.test(etat) ? "bp-ok" : /ferm/i.test(etat) ? "bp-late" : "bp-neutral"}">${etat}</span>` : ""}</div>\n                    ${majOk && !stale ? `<div class="bp-row"><i class="ti ti-refresh"></i>Mis à jour à ${maj.toLocaleTimeString("fr-FR", {
+ return `<div class="bp bp-s" style="--bp-c:${color}">\n                <div class="bp-head" style="background:color-mix(in srgb, #4763B8 32%, #0A111F);"><div class="bp-tile bp-tile-pr">${prLogoHtml(42)}</div><div><div class="bp-kind">Parc relais</div><div class="bp-title">${String(p.nom).replace(/^\s*P\s*\+\s*R\s*[-–:]?\s*/i, "")}</div></div></div>\n                <div class="bp-body bp-col">\n                    <div class="bp-stats">${hasLive ? `<div class="bp-stat" style="border:1px solid ${color};"><b style="color:${color}">${libres}</b><span><i style="display:inline-block;width:6px;height:6px;border-radius:50%;background:${color};margin-right:4px;vertical-align:middle;"></i>libres en direct</span></div>` : ""}<div class="bp-stat"><b>${cap || "?"}</b><span>capacité totale</span></div>${p.place_handi ? `<div class="bp-stat"><b>${p.place_handi}</b><span>dont PMR</span></div>` : ""}</div>\n                    ${hasLive ? "" : `<div class="bp-row"><i class="ti ti-info-circle"></i>${stale ? "Places libres non à jour (dernière mesure " + (maj.toDateString() === new Date().toDateString() ? "à " + maj.toLocaleTimeString("fr-FR", { hour: "2-digit", minute: "2-digit" }) : "le " + maj.toLocaleDateString("fr-FR")) + ")" : "Places libres en direct indisponibles"}</div>`}                    ${pct != null ? `<div><div class="bp-row bp-split" style="margin-top:0;"><span>Occupées : ${cap - libres} sur ${cap}</span><b>${pct}%</b></div><div class="bp-bar"><i style="width:${pct}%"></i></div></div>` : ""}\n                    ${prPassHtml(p.lat, p.lon)}
+                    <div class="bp-row"><i class="ti ti-clock"></i>${p.horaires || "Horaires non disponibles"}</div>\n                    <div class="bp-chips"><span class="bp-chip ${p.p_surv ? "bp-ok" : "bp-neutral"}">${p.p_surv ? "Surveillé" : "Non surveillé"}</span>${etat ? `<span class="bp-chip ${/ouvert/i.test(etat) ? "bp-ok" : /ferm/i.test(etat) ? "bp-late" : "bp-neutral"}">${etat}</span>` : ""}</div>\n                    ${majOk && !stale ? `<div class="bp-row"><i class="ti ti-refresh"></i>Mis à jour à ${maj.toLocaleTimeString("fr-FR", {
   hour: "2-digit",
   minute: "2-digit"
  })}</div>` : ""}\n                </div></div>`;
@@ -3460,9 +3517,11 @@ const PR_VELO = [ {
  notes: [ "2 parkings vélos : 15 et 20 places" ]
 }, {
  nom: "Caluire Place Foch",
- res: [ "C1", "C2" ],
+ res: [ "C1", "C2", "70", "77", "109" ],
  ville: "Caluire-et-Cuire",
  adr: "Place du Maréchal Foch",
+ lat: "45.797669895760905",
+ lon: "4.851615123915342",
  places: 20
 }, {
  nom: "Chassieu Place",
@@ -3474,9 +3533,11 @@ const PR_VELO = [ {
  places: 20
 }, {
  nom: "Cuire",
- res: [ "C" ],
+ res: [ "C", "C1", "C13", "33", "38", "140" ],
  ville: "Caluire-et-Cuire",
  adr: "376 boulevard des Canuts",
+ lat: "45.784964956203986",
+ lon: "4.832353779136722",
  places: 56
 }, {
  nom: "Décines Centre",
@@ -3617,9 +3678,57 @@ const prVeloIcon = shifted => L.divIcon({
  popupAnchor: shifted ? [ 27, 6 ] : [ 0, 0 ]
 });
 
+function prBadges(list) {
+ const groups = new Map;
+ [ ...list ].sort(sortLines).forEach(l => {
+  let svg = lineBadge(l, "20px");
+  const label = (/aria-label="([^"]+)"/.exec(svg) || [ "", l ])[1].split(" ")[0];
+  const key = { "Métro": "M", "Trambus": "TB" }[label] || label;
+  const g = groups.get(key) || [];
+  // à partir du 2e badge d'un même mode, on recadre pour masquer le préfixe
+  if (g.length) svg = svg.replace(/viewBox="0 0 ([\d.]+) 28"/, (m, w) => `viewBox="39.333 0 ${(w - 39.333).toFixed(3)} 28"`);
+  g.push(svg.replace("margin:0 2px;", "margin:0 4px 0 0;"));
+  groups.set(key, g);
+ });
+ return [ ...groups.values() ].map(g => `<span style="display:inline-flex;flex-wrap:wrap;row-gap:4px;">${g.join("")}</span>`).join("");
+}
+
+const prPassCache = new Map;
+function prPassHtml(lat, lon, res) {
+ const key = lat + "," + lon;
+ setTimeout(() => fillPrPass(key, +lat, +lon, res || []), 80);
+ return `<div class="pr-pass" data-k="${key}">${prPassCache.get(key) || ""}</div>`;
+}
+async function fillPrPass(key, lat, lon, res) {
+ const show = html => document.querySelectorAll(`.pr-pass[data-k="${key}"]`).forEach(el => el.innerHTML = html);
+ const near = allStops.map(s => ({ s, d: map.distance([ lat, lon ], [ +s.lat, +s.lon ]) }))
+  .filter(o => o.d <= 350).sort((a, b) => a.d - b.d);
+ // toutes les lignes à proximité : on retient les arrêts les plus proches qui en apportent de nouvelles
+ const covered = new Set, stops = [];
+ near.forEach(o => {
+  const lines = linesOf(o.s).map(canonLine);
+  if (lines.every(l => covered.has(l + "|" + (o.s.desserte || "")))) return;
+  lines.forEach(l => covered.add(l + "|" + (o.s.desserte || "")));
+  stops.push(o);
+ });
+ if (!stops.length) return;
+ const results = await Promise.all(stops.slice(0, 10).map(o => fetch(API_BASE + "/api/stop-passages/" + encodeURIComponent(o.s.id))
+  .then(r => r.ok ? r.json() : null).catch(() => null)));
+ const count = new Map;
+ const vals = results.flatMap(r => r && r.values || []).sort((a, b) => a.m - b.m).filter(v => {
+  const k = v.l + "|" + v.h, n = count.get(k) || 0;
+  count.set(k, n + 1);
+  return n < 1;
+ }).slice(0, 14);
+ const html = `<div class="bp-label">Prochains passages à proximité</div>` + (results.every(r => !r) ? '<div class="bp-row">Passages indisponibles</div>' : `<div style="max-height:190px;overflow-y:auto;display:flex;flex-direction:column;gap:6px;">${stopTheoryRowsHtml(vals)}</div>`);
+ prPassCache.set(key, html);
+ show(html);
+}
+
 function prVeloPopupHtml(it) {
  const esc = covoitEsc;
- return `<div class="bp bp-s" style="--bp-c:${PR_VELO_COLOR};width:240px;">\n                <div class="bp-head"><div class="bp-tile bp-tile-pr">${prVeloLogoHtml(42)}</div><div><div class="bp-kind">Parc relais vélo</div><div class="bp-title">${esc(it.nom)}</div></div></div>\n                <div class="bp-body bp-col">\n                    <div class="bp-stats"><div class="bp-stat"><b style="color:var(--sauge-100)">${it.places != null ? it.places : "?"}</b><span>places vélo</span></div></div>\n                    ${it.res.length ? `<div><div class="bp-label">Connexion réseau</div><div style="display:flex;gap:6px;flex-wrap:wrap;margin-top:4px;">${it.res.map(l => lineImgHtml(l, "20px")).join("")}</div></div>` : ""}\n                    <div class="bp-row"><i class="ti ti-map-pin"></i>${esc(it.adr)}, ${esc(it.ville)}</div>\n                    ${(it.notes || []).map(n => `<div class="bp-row"><i class="ti ti-info-circle"></i>${esc(n)}</div>`).join("")}\n                </div></div>`;
+ return `<div class="bp bp-s" style="--bp-c:${PR_VELO_COLOR};width:240px;">\n                <div class="bp-head"><div class="bp-tile bp-tile-pr">${prVeloLogoHtml(42)}</div><div><div class="bp-kind">Parc relais vélo</div><div class="bp-title">${esc(it.nom)}</div></div></div>\n                <div class="bp-body bp-col">\n                    <div class="bp-stats"><div class="bp-stat"><b style="color:var(--sauge-100)">${it.places != null ? it.places : "?"}</b><span>places vélo</span></div></div>\n                    ${it.res.length ? `<div><div class="bp-label">Connexion réseau</div><div style="display:flex;gap:6px;flex-wrap:wrap;margin-top:4px;">${prBadges(it.res)}</div></div>` : ""}\n                    ${prPassHtml(it.lat, it.lon, it.res)}
+                    <div class="bp-row"><i class="ti ti-map-pin"></i>${esc(it.adr)}, ${esc(it.ville)}</div>\n                    ${(it.notes || []).map(n => `<div class="bp-row"><i class="ti ti-info-circle"></i>${esc(n)}</div>`).join("")}\n                </div></div>`;
 }
 
 function addPrVeloMarker(it) {
@@ -4264,5 +4373,105 @@ document.addEventListener("visibilitychange", () => {
 
 setTimeout(() => map.invalidateSize(), 200);
 
-</script></body>
+</script><script>
+/* ===== v1.35 : réseau lourd permanent + stations fusionnées dès le zoom 16 ===== */
+(() => {
+ const STATION_ZOOM = 16, MERGE_M = 250;
+
+ // Tracés permanents, sous les autres calques
+ map.createPane("reseau").style.zIndex = 350;
+ map.getPane("reseau").style.pointerEvents = "none";
+ const renderer = L.canvas({ pane: "reseau", padding: .5 });
+ const reseau = L.layerGroup().addTo(map);
+ const isHeavy = l => [ "metro", "tram", "tb", "funiculaire" ].includes(getLineType(l)) || canonLine(l) === "NAVI1";
+
+ // Métro C interrompu jusqu'à la reprise du 31/03/2027 ; retour automatique à la normale ensuite
+ const C_OFF = Date.now() < new Date("2027-03-31T00:00:00+02:00").getTime();
+
+ async function drawNetwork() {
+  const lines = new Map([ [ "NAVI1", "NAVI1" ] ]);
+  if (C_OFF) lines.set("C", "C");
+  allStops.forEach(s => linesOf(s).forEach(l => { if (isHeavy(l)) lines.set(canonLine(l), l); }));
+  for (const [ canon, raw ] of lines) {
+   let traces = await loadTracesWhenReady(raw, 3);
+   if (!traces.length && canon !== raw) traces = await loadTracesWhenReady(canon, 3);
+   const aller = traces.filter(t => !t.s || t.s === "A");
+   const off = C_OFF && canon === "C";
+   const list = aller.length ? aller : traces;
+   list.forEach(t => L.polyline(t.g, {
+    renderer, interactive: false, color: off ? "#8A93A6" : lineColor(canon) || "#91A6D9",
+    weight: getLineType(canon) === "metro" ? 5 : 3.5, opacity: off ? .7 : .75, dashArray: off ? "6 10" : null
+   }).addTo(reseau));
+   if (off && list.length) {
+    const g = list.reduce((x, y) => y.g.length > x.g.length ? y : x).g;
+    L.tooltip({ permanent: true, direction: "right", offset: [ 8, 0 ] })
+     .setLatLng(g[g.length >> 1]).setContent("Métro C interrompu · reprise le 31/03").addTo(reseau);
+   }
+  }
+  if (C_OFF) {
+   const relais = await loadTracesWhenReady("BRMC", 3);
+   [ [ "#EEF1F9", 10 ], [ lineColor("BRMC") || "#EC6608", 6 ] ].forEach(([ color, weight ]) =>
+    relais.forEach(t => L.polyline(t.g, { renderer, interactive: false, color, weight, opacity: 1 }).addTo(reseau)));
+  }
+ }
+
+ // Arrêts de même nom et proches = un seul point
+ const stations = [], shown = new Map, layer = L.layerGroup().addTo(map);
+ function buildStations() {
+  const byName = new Map;
+  allStops.forEach(s => {
+   const lat = parseFloat(s.lat), lon = parseFloat(s.lon);
+   if (!s.nom || isNaN(lat) || isNaN(lon)) return;
+   const key = normStopName(s.nom), list = byName.get(key) || [];
+   byName.set(key, list);
+   let st = list.find(c => map.distance([ c.lat, c.lon ], [ lat, lon ]) <= MERGE_M);
+   if (!st) {
+    st = { nom: s.nom, lat, lon, stops: [], lines: new Set };
+    list.push(st);
+    stations.push(st);
+   }
+   st.stops.push(s);
+   st.lat += (lat - st.lat) / st.stops.length;
+   st.lon += (lon - st.lon) / st.stops.length;
+   linesOf(s).forEach(l => st.lines.add(l));
+  });
+ }
+
+ function marker(st) {
+  const lines = [ ...st.lines ].sort(sortLines);
+  const color = lineColor(lines[0] || "") || STOP_COLOR;
+  const one = st.stops.length === 1 ? st.stops[0] : null;
+  return L.circleMarker([ st.lat, st.lon ], Object.assign(stopCircleStyle(color, false), { bubblingMouseEvents: false }))
+   .bindTooltip(covoitEsc(st.nom), { direction: "top", offset: [ 0, -8 ] })
+   .bindPopup(() => one ? stopPopupHtml(one.nom, one.id, color, st.lat, st.lon)
+    : `<div style="padding:16px 18px;width:250px"><strong style="font-size:15px">${covoitEsc(st.nom)}</strong><div class="stop-lines" style="margin-top:10px">${renderLineSvgs(lines)}</div></div>`,
+    { maxWidth: 270, className: one ? "tcl-popup" : "" });
+ }
+
+ function syncStations() {
+  const bounds = map.getZoom() >= STATION_ZOOM ? map.getBounds().pad(.2) : null;
+  stations.forEach(st => {
+   let m = shown.get(st);
+   const visible = bounds && bounds.contains([ st.lat, st.lon ]);
+   if (visible && !m) {
+    m = marker(st).addTo(layer);
+    m.bringToBack();
+    shown.set(st, m);
+   } else if (!visible && m && !m.isPopupOpen()) {
+    layer.removeLayer(m);
+    shown.delete(st);
+   }
+  });
+ }
+
+ (function start() {
+  if (!allStops.length) return setTimeout(start, 1000);
+  buildStations();
+  syncStations();
+  map.on("moveend zoomend", syncStations);
+  drawNetwork();
+ })();
+})();
+</script>
+</body>
 </html>
