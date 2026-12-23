@@ -5,10 +5,40 @@ import json
 import asyncio
 import hashlib
 import logging
+import threading
 import time
 from datetime import datetime, timedelta
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from zoneinfo import ZoneInfo
+
+logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
+
+
+class _Ping(BaseHTTPRequestHandler):
+    def do_GET(self):
+        self.send_response(200)
+        self.end_headers()
+        self.wfile.write(b"ok")
+
+    def do_HEAD(self):
+        self.send_response(200)
+        self.end_headers()
+
+    def log_message(self, *args):
+        pass
+
+
+_port = int(os.environ.get("PORT", 10000))
+try:
+    _server = ThreadingHTTPServer(("0.0.0.0", _port), _Ping)
+    threading.Thread(target=_server.serve_forever, daemon=True).start()
+    logging.info("Port %s ouvert", _port)
+except OSError as e:
+    logging.warning("Port %s non ouvert : %s", _port, e)
+
+logging.info("Import de tclloc...")
 import tclloc as tclsite
+logging.info("tclloc importé")
 
 import discord
 import httpx
@@ -34,7 +64,6 @@ from telegram.ext import (
 
 load_dotenv()
 
-logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
 log = logging.getLogger("bot")
 # httpx écrit l'URL complète des requêtes Telegram (donc le token) en INFO : on le coupe
 for _name in ("httpx", "httpcore"):
@@ -61,7 +90,7 @@ F1 F2
 """.split())
 # Tram (et Rhônexpress) (11)
 VALID_LINES.update("""
-RX T1 T2 T3 T4 T5 T6 T7 T9 T10 T36
+RX T1 T2 T3 T4 T5 T6 T7 T9 T10
 """.split())
 # TramBus (2)
 VALID_LINES.update("""
@@ -87,7 +116,7 @@ VALID_LINES.update("""
 105 106 106EX 107 108 109 110 110EX 111 112 114 115 116 117 118 119 120 121 122 123 124 125 126 127
 128 130 131 132 133 134 135 136 137 138 139 140 141 142 143 144 145 146 147 148 149 150 151 152 153
 154 155 156 161 164 165 211 212 213 214 215 216 217 218 219 220 222 230 231 232 235 236 237 238 239
-240 241 243 245 247 248 265 285 A32 A71
+240 241 243 245 247 248 265 285 A32 A71 T36
 """.split())
 # Bus relais (17)
 VALID_LINES.update("""
