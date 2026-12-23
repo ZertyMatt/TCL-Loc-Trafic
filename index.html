@@ -2955,6 +2955,28 @@ function busSens(bus, line) {
  return sens || "all";
 }
 
+// Service partiel : la ligne s'arrête au terminus annoncé par le véhicule
+function cutAtTerminus(t, bus) {
+ if (!t) return t;
+ let dest = busDestStop(bus);
+ if (!dest) {
+  const name = normStopName(bus.dest_name), line = canonLine(bus.line);
+  if (name) dest = allStops.find(st => normStopName(st.nom) === name && linesOf(st).map(canonLine).includes(line));
+ }
+ if (!dest) return t;
+ const nd = nearestOnTrace(t, parseFloat(dest.lat), parseFloat(dest.lon)), nb = nearestOnTrace(t, parseFloat(bus.lat), parseFloat(bus.lon));
+ // terminus hors du tracé, ou derrière le véhicule (sens douteux) : on ne coupe rien
+ if (!(nd.d < 150) || nd.pos < nb.pos - 60) return t;
+ return prepTrace({ o: t.o, d: t.d, s: t.s, cut: true, _oriented: true, g: t.g.slice(0, nd.i + 1).concat([ nd.pt ]) });
+}
+
+// L'arrêt est-il sur la portion réellement desservie ?
+function onCutRoute(lat, lon) {
+ if (!followTrace || !followTrace.cut) return true;
+ const n = nearestOnTrace(followTrace, lat, lon), end = followTrace.cum[followTrace.cum.length - 1];
+ return n.d < (n.pos > end - 1 ? 60 : 100);
+}
+
 let busClickSeq = 0;
 
 window.showBusLineStops = bus => {
@@ -2968,7 +2990,7 @@ window.showBusLineStops = bus => {
   tr = orientByDest(tr, bus) || orientByBearing(tr, bus);
   const ang = headingToTerminus(bus);
   console.info("[cap]", line, "→", bus.dest_name, "| écart avec le terminus :", ang === null ? "inconnu" : ang + "°", ang === null ? "" : ang < 45 ? "(droit vers le terminus)" : ang < 100 ? "(plutôt de côté)" : "(tourne le dos : vérifier le sens)");
-  followTrace = tr;
+  followTrace = cutAtTerminus(tr, bus);
   showLineStopsOnMap(line, sens, true, bus);
  };
  go(currentTracesLine === line ? currentTraces : []);
@@ -3007,6 +3029,7 @@ function showLineStopsOnMap(line, sens, keepView, bus) {
   const lat = parseFloat(s.lat), lon = parseFloat(s.lon);
   if (isNaN(lat) || isNaN(lon) || !linesOf(s).includes(line)) return;
   if (!stopInSens(s, line) && !endSet.has(s)) return;
+  if (bus && !onCutRoute(lat, lon)) return;
   pts.push([ lat, lon ]);
   const cm = L.circleMarker([ lat, lon ], Object.assign(stopCircleStyle(color, false), {
    bubblingMouseEvents: false
@@ -3325,6 +3348,37 @@ function setBusLatLng(mk, ll) {
  }
 }
 
+// Points du tracé entre deux positions, pour que le véhicule suive la ligne au lieu de couper tout droit
+function glidePath(bus, a, b) {
+ const line = canonLine(bus.line), traces = traceReady.get(line);
+ if (!traces) { requestHeadingTrace(line); return null; }
+ const straight = Math.hypot(b.lat - a.lat, (b.lng - a.lng) * Math.cos(a.lat * Math.PI / 180)) * M_LAT;
+ let best = null, bs = Infinity;
+ traces.forEach(t => {
+  const na = nearestOnTrace(t, a.lat, a.lng), nb = nearestOnTrace(t, b.lat, b.lng);
+  if (na.d > 40 || nb.d > 40) return;
+  const len = Math.abs(nb.pos - na.pos);
+  if (len > straight * 1.6 + 60) return;   // boucle ou mauvais passage
+  const score = na.d + nb.d + (nb.pos < na.pos ? 100 : 0);
+  if (score >= bs) return;
+  bs = score;
+  const mid = na.i <= nb.i ? t.g.slice(na.i + 1, nb.i + 1) : t.g.slice(nb.i + 1, na.i + 1).reverse();
+  best = [ a ].concat(mid.map(p => L.latLng(p[0], p[1])), [ b ]);
+ });
+ if (!best) return null;
+ const cum = [ 0 ];
+ for (let i = 1; i < best.length; i++) cum.push(cum[i - 1] + map.distance(best[i - 1], best[i]));
+ return { pts: best, cum };
+}
+
+function pointOnPath(path, k) {
+ const want = k * path.cum[path.cum.length - 1];
+ let i = 1;
+ while (i < path.pts.length - 1 && path.cum[i] < want) i++;
+ const a = path.pts[i - 1], b = path.pts[i], u = (want - path.cum[i - 1]) / (path.cum[i] - path.cum[i - 1] || 1);
+ return L.latLng(a.lat + (b.lat - a.lat) * u, a.lng + (b.lng - a.lng) * u);
+}
+
 // Fait glisser le bus de sa position affichée vers la nouvelle (au lieu de le téléporter)
 function busGlideTo(entry, lat, lon) {
  const mk = entry.marker, cur = mk.getLatLng(), now = performance.now();
@@ -3339,6 +3393,7 @@ function busGlideTo(entry, lat, lon) {
  entry.glide = {
   a: cur,
   b: L.latLng(lat, lon),
+  path: glidePath(entry.bus, cur, L.latLng(lat, lon)),
   t0: now,
   dur: dur
  };
@@ -3364,7 +3419,7 @@ function busGlideTick() {
   }
   if (map._animatingZoom) continue;   // Leaflet anime déjà les marqueurs pendant un zoom : on reprend après
   const t = Math.min(1, (now - g.t0) / g.dur), k = t < .5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) / 2;   // accélération puis freinage (ease-in-out)
-  setBusLatLng(e.marker, L.latLng(g.a.lat + (g.b.lat - g.a.lat) * k, g.a.lng + (g.b.lng - g.a.lng) * k));
+  setBusLatLng(e.marker, g.path && t < 1 ? pointOnPath(g.path, k) : L.latLng(g.a.lat + (g.b.lat - g.a.lat) * k, g.a.lng + (g.b.lng - g.a.lng) * k));
   if (t >= 1) {
    e.glide = null;
    busAnims.delete(e);
