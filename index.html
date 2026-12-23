@@ -3182,29 +3182,57 @@ function requestHeadingTrace(line) {
  });
 }
 
+const lastHeading = new Map;   // id|ligne -> dernière position et dernier cap
+
 function headingFromTrace(bus) {
  if (bus._cap !== undefined) return bus._cap;
  const line = canonLine(bus.line), lat = parseFloat(bus.lat), lon = parseFloat(bus.lon);
+ const key = bus.id + "|" + line, prev = lastHeading.get(key);
  const traces = traceReady.get(line);
- if (!traces) { requestHeadingTrace(line); return null; }
- if (!allStops.length) return null;
- // Seuls les tracés vers la destination du bus donnent un sens fiable
- const code = String(bus.dest_code || ""), clean = code.split(":").pop();
- let best = null, near = null;
+ if (!traces) {
+  requestHeadingTrace(line);
+  if (!prev) lastHeading.set(key, { lat, lon, cap: null });
+  return null;
+ }
+ const code = String(bus.dest_code || "").split(":").pop();
+ const dest = busDestStop(bus);
+ const way = String(bus.direction || "").trim().toLowerCase();
+ const sens = way === "outbound" ? "A" : way === "inbound" ? "R" : null;
+ const moved = prev && Math.hypot(lat - prev.lat, (lon - prev.lon) * Math.cos(lat * Math.PI / 180)) * M_LAT > 15;
+ let best = null;
  traces.forEach(t => {
-  if (String(t.d) !== code && String(t.d) !== clean) return;
-  orientTrace(t);
-  if (!t._oriented) return;
   const n = nearestOnTrace(t, lat, lon);
-  if (n.d < 60 && (!near || n.d < near.d)) { best = t; near = n; }
+  if (n.d > 100) return;
+  orientTrace(t);
+  let dir = 0, rank = 0;
+  // 1) le déplacement réel depuis la dernière position
+  if (moved) {
+   const m = nearestOnTrace(t, prev.lat, prev.lon);
+   if (m.d < 100 && Math.abs(n.pos - m.pos) > 15) { dir = n.pos > m.pos ? 1 : -1; rank = 4; }
+  }
+  // 2) le tracé qui mène à sa destination
+  if (!dir && t._oriented && String(t.d).split(":").pop() === code) { dir = 1; rank = 3; }
+  // 3) la position de l'arrêt de destination par rapport au bus
+  if (!dir && dest) {
+   const nd = nearestOnTrace(t, parseFloat(dest.lat), parseFloat(dest.lon));
+   if (nd.d < 150 && Math.abs(nd.pos - n.pos) > 60) { dir = nd.pos > n.pos ? 1 : -1; rank = 2; }
+  }
+  // 4) le sens aller / retour annoncé
+  if (!dir && sens && t._oriented && t.s === sens) { dir = 1; rank = 1; }
+  if (dir && (!best || rank > best.rank || rank === best.rank && n.d < best.n.d)) best = { t, n, dir, rank };
  });
  let cap = null;
  if (best) {
-  // Point situé environ 30 m plus loin sur le tracé
-  let j = near.i + 1;
-  while (j < best.g.length - 1 && best.cum[j] - near.pos < 30) j++;
-  if (best.cum[j] - near.pos > 1) cap = Math.round(bearingBetween(near.pt, best.g[j]));
+  // Point situé environ 30 m plus loin sur le tracé, dans le sens de marche
+  const { t, n, dir } = best;
+  let j = dir > 0 ? n.i + 1 : n.i;
+  while (j + dir >= 0 && j + dir < t.g.length && Math.abs(t.cum[j] - n.pos) < 30) j += dir;
+  if (Math.abs(t.cum[j] - n.pos) > 1) cap = Math.round(bearingBetween(n.pt, t.g[j]));
  }
+ // À l'arrêt ou sans indice : on garde le dernier cap connu
+ if (cap === null && prev && !moved) cap = prev.cap;
+ if (!prev || moved) lastHeading.set(key, { lat, lon, cap });
+ else prev.cap = cap;
  return bus._cap = cap;
 }
 
