@@ -3113,7 +3113,7 @@ function busEnCommande(bus) {
 }
 
 function busHash(bus) {
- return `${bus.lat},${bus.lon},${bus.bearing},${bus.delay},${bus.dest_code},${canonLine(bus.line)},${busHasDirection(bus) ? 1 : 0},${busEnCommande(bus) ? 1 : 0}`;
+ return `${bus.lat},${bus.lon},${bus.bearing},${bus.delay},${bus.dest_code},${canonLine(bus.line)},${busCap(bus)},${busEnCommande(bus) ? 1 : 0}`;
 }
 
 const LIGNES_2XX_HORS_TRANSDEV = new Set([ "230", "232", "248" ]);
@@ -3140,8 +3140,63 @@ function parcNumber(bus) {
  return m && parc.vehicules[cat + ":" + m[1]] ? m[1] : raw;
 }
 
+// Corrections constatées sur le terrain, prioritaires sur parc.json ("ligne|n° de parc")
+const PARC_CORRECTIONS = {
+ "31|2610": { modele: "Iveco Bus Urbanway 12", exploitant: "Keolis BUS Lyon", g: "LEDs", p: 1, c: 1 }
+};
+
+// Cap calculé sur le tracé quand le véhicule n'a pas d'orientation exploitable
+const traceReady = new Map, traceAsked = new Map;
+
+function requestHeadingTrace(line) {
+ if (Date.now() - (traceAsked.get(line) || 0) < 6e4) return;
+ traceAsked.set(line, Date.now());
+ loadTraces(line).then(tr => {
+  if (!tr) return;               // échec : nouvel essai dans une minute
+  traceReady.set(line, tr);
+  scheduleBusUpdate();
+ });
+}
+
+function headingFromTrace(bus) {
+ if (bus._cap !== undefined) return bus._cap;
+ const line = canonLine(bus.line), lat = parseFloat(bus.lat), lon = parseFloat(bus.lon);
+ const traces = traceReady.get(line);
+ if (!traces) { requestHeadingTrace(line); return null; }
+ if (!allStops.length) return null;
+ // Seuls les tracés vers la destination du bus donnent un sens fiable
+ const code = String(bus.dest_code || ""), clean = code.split(":").pop();
+ let best = null, near = null;
+ traces.forEach(t => {
+  if (String(t.d) !== code && String(t.d) !== clean) return;
+  orientTrace(t);
+  if (!t._oriented) return;
+  const n = nearestOnTrace(t, lat, lon);
+  if (n.d < 60 && (!near || n.d < near.d)) { best = t; near = n; }
+ });
+ let cap = null;
+ if (best) {
+  // Point situé environ 30 m plus loin sur le tracé
+  let j = near.i + 1;
+  while (j < best.g.length - 1 && best.cum[j] - near.pos < 30) j++;
+  if (best.cum[j] - near.pos > 1) cap = Math.round(bearingBetween(near.pt, best.g[j]));
+ }
+ return bus._cap = cap;
+}
+
+// Angle de la flèche, ou null s'il n'y a pas de flèche
+function busCap(bus) {
+ const has = busHasDirection(bus), b = Number(bus.bearing);
+ if (has && isFinite(b) && b !== 0) return b;
+ const t = /^NAVI/.test(canonLine(bus.line)) ? null : headingFromTrace(bus);
+ if (t !== null) return t;
+ return has ? (isFinite(b) ? b : 0) : null;
+}
+
 function getParcVehicle(bus) {
  if (!parc) return null;
+ const fix = PARC_CORRECTIONS[canonLine(bus.line) + "|" + parcNumber(bus)];
+ if (fix) return Object.assign({}, fix);
  const L = (bus.line || "").toUpperCase();
  const cat = parcCategory(bus);
  const v = parc.vehicules[cat + ":" + parcNumber(bus)];
@@ -3233,11 +3288,11 @@ function busColorOf(line, bus) {
  return lineColor(line) || bus.color || (isTram ? "#10B3C5" : "#DA1A0E");
 }
 
-const busIconKey = bus => canonLine(bus.line) + "|" + (busHasDirection(bus) ? "d" + (Number(bus.bearing) || 0) : "-") + "|" + busColorOf(canonLine(bus.line), bus) + (busEnCommande(bus) ? "|!" : "");
+const busIconKey = bus => canonLine(bus.line) + "|" + (busCap(bus) === null ? "-" : "d" + busCap(bus)) + "|" + busColorOf(canonLine(bus.line), bus) + (busEnCommande(bus) ? "|!" : "");
 
 function busIcon(bus) {
  const line = canonLine(bus.line);
- const bearingNum = Number(bus.bearing), hasDir = busHasDirection(bus), rotation = hasDir && isFinite(bearingNum) ? bearingNum : 0;
+ const cap = busCap(bus), hasDir = cap !== null, rotation = hasDir ? cap : 0;
  const mainColor = busColorOf(line, bus);
  const modeHtml = modeIcon(line, 13);
  return L.divIcon({
