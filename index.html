@@ -522,7 +522,7 @@ display: flex; align-items: center; justify-content: center;
 @keyframes tpOut { from { opacity: 1; transform: none; } to { opacity: 0; transform: translateY(-10px); } }
 .traffic-popup.tp-out { animation: tpOut 0.35s ease-in forwards; pointer-events: none; }
 .velov-pin-wrap { background: none; border: none; }
-.velov-pin { display: flex; width: 46px; height: 22px; box-sizing: border-box; border-radius: 11px; overflow: hidden; border: 2px solid #0A111F; box-shadow: 0 2px 6px rgba(10,17,31,0.55); font: 700 11px/1 'Inter Tight', 'Segoe UI', system-ui, sans-serif; cursor: pointer; }
+.velov-pin { display: flex; width: 46px; height: 22px; box-sizing: border-box; border-radius: 11px; overflow: hidden; border: 2px solid #FFF; box-shadow: 0 2px 6px rgba(10,17,31,0.55); font: 700 11px/1 'Inter Tight', 'Segoe UI', system-ui, sans-serif; cursor: pointer; }
 .velov-pin span { flex: 1; display: flex; align-items: center; justify-content: center; }
 .velov-pin .vp-b { color: #0A111F; }
 .velov-pin .vp-s { background: #273756; color: #0A111F; border-left: 2px solid #0A111F; }
@@ -860,7 +860,7 @@ span.search-stats { padding:0 10px !important; letter-spacing:0; }
 <div class="credits-section"><h3><i class="ti ti-database"></i>Sources de données</h3><p>Données fournies par <a href="https://data.grandlyon.com" target="_blank">data.grandlyon.com</a></p></div>
 <div class="credits-section"><h3><i class="ti ti-map-2"></i>Cartographie</h3><p>© <a href="https://www.openstreetmap.org" target="_blank">OpenStreetMap</a></p></div>
 <!-- ⚠️ VERSION : à chaque modification de ce fichier, augmenter le numéro de version de +1 (ex. v1.23 → v1.24) sur la ligne juste en dessous. -->
-<div class="credits-section"><h3><i class="ti ti-code"></i>Développement</h3><p>Préversion v1.39 - Calendrier de l'Avent 2026</p></div>
+<div class="credits-section"><h3><i class="ti ti-code"></i>Développement</h3><p>Préversion v1.40 - Calendrier de l'Avent 2026</p></div>
 </div>
 </div>
 <div id="velov-pane" class="tab-pane">
@@ -4064,9 +4064,9 @@ function updateVisibleVelov() {
    icon: velovPinIcon(bikes, stands, false, velovCap(s)),
    keyboard: false
   }) : L.circleMarker(ll, {
-   radius: 7,
-   weight: 2,
-   color: "#0A111F",
+   radius: 8,
+   weight: 3,
+   color: "#FFF",
    fillColor: velovStatusColor(bikes, velovCap(s)),
    fillOpacity: 1
   }).on("popupopen", e => e.popup.setLatLng(e.target.getLatLng()))).bindPopup(() => velovPopupHtml(velovByKey.get(key) || s), {
@@ -4376,7 +4376,7 @@ setTimeout(() => map.invalidateSize(), 200);
 </script><script>
 /* ===== v1.35 : réseau lourd permanent + stations fusionnées dès le zoom 16 ===== */
 (() => {
- const STATION_ZOOM = 16, MERGE_M = 250;
+ const STATION_ZOOM = 16, ALL_STOPS_ZOOM = 17, MERGE_M = 250;
 
  // Tracés permanents, sous les autres calques
  map.createPane("reseau").style.zIndex = 350;
@@ -4416,12 +4416,13 @@ setTimeout(() => map.invalidateSize(), 200);
  }
 
  // Arrêts de même nom et proches = un seul point
- const stations = [], shown = new Map, layer = L.layerGroup().addTo(map);
+ const stations = [], quays = [], shown = new Map, layer = L.layerGroup().addTo(map);
  function buildStations() {
   const byName = new Map;
   allStops.forEach(s => {
    const lat = parseFloat(s.lat), lon = parseFloat(s.lon);
    if (!s.nom || isNaN(lat) || isNaN(lon)) return;
+   quays.push({ nom: s.nom, lat, lon, stops: [ s ], lines: new Set(linesOf(s)) });
    const key = normStopName(s.nom), list = byName.get(key) || [];
    byName.set(key, list);
    let st = list.find(c => map.distance([ c.lat, c.lon ], [ lat, lon ]) <= MERGE_M);
@@ -4443,24 +4444,50 @@ setTimeout(() => map.invalidateSize(), 200);
   const one = st.stops.length === 1 ? st.stops[0] : null;
   return L.circleMarker([ st.lat, st.lon ], Object.assign(stopCircleStyle(color, false), { bubblingMouseEvents: false }))
    .bindTooltip(covoitEsc(st.nom), { direction: "top", offset: [ 0, -8 ] })
-   .bindPopup(() => one ? stopPopupHtml(one.nom, one.id, color, st.lat, st.lon)
-    : `<div style="padding:16px 18px;width:250px"><strong style="font-size:15px">${covoitEsc(st.nom)}</strong><div class="stop-lines" style="margin-top:10px">${renderLineSvgs(lines)}</div></div>`,
-    { maxWidth: 270, className: one ? "tcl-popup" : "" });
+   .bindPopup(() => one ? stopPopupHtml(one.nom, one.id, color, st.lat, st.lon) : stationPopupHtml(st, color),
+    { maxWidth: 270, className: "tcl-popup" });
+ }
+
+ function stationPopupHtml(st, color) {
+  const key = st.stops.map(x => x.id).join("-");
+  setTimeout(() => fillStation(st, key), 80);
+  return `<div class="bp bp-s" style="--bp-c:${color};width:250px;">
+   <div class="bp-head"><div class="bp-tile"><i class="ti ti-bus-stop"></i></div><div><div class="bp-kind">Arrêt TCL</div><div class="bp-title">${covoitEsc(st.nom)}</div></div></div>
+   <div class="bp-body bp-col"><div class="bp-label">Prochains passages</div>
+    <div class="station-pass" data-k="${key}" style="display:flex;flex-direction:column;gap:8px;max-height:200px;overflow-y:auto;">${st.html || '<div class="bp-row">Chargement…</div>'}</div>
+    ${stopVelovHtml(st.lat, st.lon)}
+   </div></div>`;
+ }
+
+ async function fillStation(st, key) {
+  const results = await Promise.all(st.stops.slice(0, 12).map(x => fetch(API_BASE + "/api/stop-passages/" + encodeURIComponent(x.id))
+   .then(r => r.ok ? r.json() : null).catch(() => null)));
+  const count = new Map;
+  const vals = results.flatMap(r => r && r.values || []).sort((a, b) => a.m - b.m).filter(v => {
+   const k = v.l + "|" + v.h, n = count.get(k) || 0;
+   count.set(k, n + 1);
+   return n < 2;
+  });
+  st.html = results.every(r => !r) ? '<div class="bp-row">Passages indisponibles</div>' : stopTheoryRowsHtml(vals);
+  document.querySelectorAll(`.station-pass[data-k="${key}"]`).forEach(el => el.innerHTML = st.html);
  }
 
  function syncStations() {
-  const bounds = map.getZoom() >= STATION_ZOOM ? map.getBounds().pad(.2) : null;
-  stations.forEach(st => {
-   let m = shown.get(st);
-   const visible = bounds && bounds.contains([ st.lat, st.lon ]);
-   if (visible && !m) {
-    m = marker(st).addTo(layer);
-    m.bringToBack();
-    shown.set(st, m);
-   } else if (!visible && m && !m.isPopupOpen()) {
+  const zoom = map.getZoom();
+  const bounds = zoom >= STATION_ZOOM ? map.getBounds().pad(.2) : null;
+  const list = !bounds ? [] : zoom >= ALL_STOPS_ZOOM ? quays : stations;
+  const wanted = new Set(list.filter(st => bounds.contains([ st.lat, st.lon ])));
+  shown.forEach((m, st) => {
+   if (!wanted.has(st) && !m.isPopupOpen()) {
     layer.removeLayer(m);
     shown.delete(st);
    }
+  });
+  wanted.forEach(st => {
+   if (shown.has(st)) return;
+   const m = marker(st).addTo(layer);
+   m.bringToBack();
+   shown.set(st, m);
   });
  }
 
