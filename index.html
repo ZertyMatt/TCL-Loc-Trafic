@@ -177,7 +177,7 @@ padding: 0 !important;
 box-shadow: 0 8px 40px rgba(2,17,39,0.7), 0 0 0 1px rgba(238,241,249,0.04) !important;
 }
 .leaflet-popup-tip { background: rgba(10,17,31,0.88) !important; }
-.leaflet-popup-content { margin: 0 !important; font-family: 'TCL', sans-serif; }
+.leaflet-popup-content { margin: 0 !important; font-family: 'Inter Tight', sans-serif; }
 .tcl-popup .leaflet-popup-content-wrapper {
 background: transparent !important;
 border: none !important;
@@ -190,7 +190,7 @@ box-shadow: 0 8px 40px rgba(2,17,39,0.7) !important;
 top: 12px; right: 12px; width: 28px; height: 28px; padding: 0 0 2px 0;
 display: flex; align-items: center; justify-content: center;
 border-radius: 50%; background: rgba(238,241,249,0.12); color: rgba(238,241,249,0.8);
-font: 400 20px/1 'TCL', sans-serif; text-align: center;
+font: 400 20px/1 'Inter Tight', sans-serif; text-align: center;
 transition: background .15s, color .15s;
 }
 .leaflet-container a.leaflet-popup-close-button:hover { background: rgba(238,241,249,0.24); color: #EEF1F9; }
@@ -467,12 +467,6 @@ font-weight: 600;
 ::-webkit-scrollbar-track { background: transparent; }
 ::-webkit-scrollbar-thumb { background: rgba(238,241,249,0.1); border-radius: 4px; }
 ::-webkit-scrollbar-thumb:hover { background: rgba(238,241,249,0.2); }
-@font-face {
-font-family: 'TCL';
-src: url('TCL.ttf') format('truetype');
-font-weight: normal;
-font-style: normal;
-}
 .leaflet-marker-icon, .leaflet-marker-icon * { filter: none !important; box-shadow: none !important; }
 #line-stops-chip {
 position: fixed; left: 16px; bottom: 28px; z-index: 1001;
@@ -662,7 +656,7 @@ img[loading=lazy].img-ok { opacity: 1; }
 .traffic-popup-close i { font-size: 15px; }
 .ti.spin { animation: tclspin 1s linear infinite; }
 @keyframes tclspin { to { transform: rotate(360deg); } }
-.bp { width: 260px; background: var(--glass-bg); border: 1px solid var(--glass-border-strong); border-radius: 22px; overflow: hidden; font-family: 'Inter Tight', 'TCL', sans-serif; color: var(--text-primary); }
+.bp { width: 260px; background: var(--glass-bg); border: 1px solid var(--glass-border-strong); border-radius: 22px; overflow: hidden; font-family: 'Inter Tight', sans-serif; color: var(--text-primary); }
 .bp-hero { position: relative; height: 128px; background: #0A111F; overflow: hidden; }
 .bp-hero img { width: 100%; height: 100%; object-fit: cover; display: block; }
 .bp-hero::after { content: ''; position: absolute; inset: 0; background: linear-gradient(to top, color-mix(in srgb, var(--bp-c) 55%, transparent) 0%, color-mix(in srgb, var(--bp-c) 18%, transparent) 30%, transparent 60%); }
@@ -760,6 +754,45 @@ span.search-stats { padding:0 10px !important; letter-spacing:0; }
 #info-panel { top:auto; }
 .tab-header { padding-top:24px; }
 .search-bar input { height:44px; }
+}
+
+/* ===== UI v1.48 : colonne unique (bureau), barre d'onglets en bas (mobile) ===== */
+.app-header, #info-panel .tab-content { background: var(--indigo-700); border: 1px solid var(--glass-border-strong); box-shadow: 0 10px 30px rgba(2,17,39,.45); backdrop-filter: none; -webkit-backdrop-filter: none; }
+.header-tabs .header-tab { flex: 1 1 0; min-width: 0; flex-direction: column; justify-content: center; gap: 3px; height: 50px; padding: 4px 2px; border: 0; border-radius: 12px; color: var(--indigo-100); box-shadow: none; }
+.header-tabs .header-tab i { font-size: 20px; }
+.header-tabs .header-tab .tab-label { display: block !important; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 10px; font-weight: 600; }
+.header-tabs .header-tab:hover { background: var(--indigo-500); color: var(--indigo-50); }
+.header-tabs .header-tab.active { background: var(--indigo-50); color: var(--indigo-700); }
+.header-tabs .header-tab:focus-visible, .line-item:focus-visible { outline: 2px solid var(--bleu-100); outline-offset: 2px; }
+
+#info-panel .tab-header { font-size: 22px; font-weight: 800; letter-spacing: -.01em; padding: 18px 18px 10px; background: var(--indigo-700); border-bottom: 2px solid var(--indigo-500); }
+#info-panel .info-list { padding: 0 0 12px; }
+#info-panel .info-list .info-item { margin: 0; border: 0; border-bottom: 1px solid var(--glass-border-strong); border-radius: 0; background: transparent; }
+#info-panel .info-list .info-item.expanded { background: var(--glass-bg-light); box-shadow: inset 4px 0 0 var(--rouge-300); }
+#info-panel .filter-bar { flex-wrap: nowrap; flex-shrink: 0; overflow-x: auto; scrollbar-width: none; padding: 12px 14px; background: var(--indigo-700); }
+#info-panel .filter-bar label { flex: none; font-size: 12px; padding: 7px 12px; }
+#info-panel .search-bar input, #info-panel .search-bar button { border-radius: 10px; }
+#info-panel .line-item { border-radius: 8px; min-width: 46px; display: flex; justify-content: center; align-items: center; }
+
+@media (min-width: 641px) {
+  .app-header { top: 12px; left: 12px; right: auto; width: 400px; max-width: calc(100vw - 24px); height: auto; flex-direction: column; align-items: stretch; gap: 10px; padding: 12px 8px 8px; border-radius: 18px; }
+  .app-header .logo-container { display: flex; justify-content: center; }
+  .app-header .header-tabs { width: 100%; gap: 2px; }
+  #info-panel { top: 138px; left: 12px; right: auto; bottom: 12px; width: 400px; }
+  #info-panel.collapsed { transform: translateX(calc(-100% - 12px)); }
+  #info-panel .tab-content { border-radius: 18px; }
+  #info-panel .panel-toggle { left: auto; right: -50px; top: 0; border: 1px solid var(--glass-border-strong); }
+  #info-panel .panel-toggle span { display: inline-block; transform: rotate(180deg); }
+  #info-panel.collapsed .panel-toggle span { transform: none; }
+}
+@media (max-width: 640px) {
+  .app-header { justify-content: center; right: auto; left: 8px; padding: 0 14px; border-radius: 14px; }
+  .app-header .header-tabs { position: fixed; left: 0; right: 0; bottom: 0; z-index: 1001; gap: 2px; padding: 6px 4px calc(6px + env(safe-area-inset-bottom, 0px)); background: var(--indigo-700); border-top: 1px solid var(--glass-border-strong); }
+  .header-tabs .header-tab .tab-label { font-size: 9.5px; }
+  #info-panel:not(.kb-open) { bottom: calc(70px + env(safe-area-inset-bottom, 0px)); }
+  #info-panel.collapsed { transform: translateY(calc(100% + 80px)); }
+  #info-panel .tab-content { border-radius: 18px; }
+  .leaflet-bottom { bottom: calc(64px + env(safe-area-inset-bottom, 0px)); }
 }
 </style><link rel="stylesheet" href="tcl-2027.css">
 </head>
@@ -860,7 +893,7 @@ span.search-stats { padding:0 10px !important; letter-spacing:0; }
 <div class="credits-section"><h3><i class="ti ti-database"></i>Sources de données</h3><p>Données fournies par <a href="https://data.grandlyon.com" target="_blank">data.grandlyon.com</a><br>Viavélo : flux GBFS Ecovélo</p></div>
 <div class="credits-section"><h3><i class="ti ti-map-2"></i>Cartographie</h3><p>© <a href="https://www.openstreetmap.org" target="_blank">OpenStreetMap</a></p></div>
 <!-- ⚠️ VERSION : à chaque modification de ce fichier, augmenter le numéro de version de +1 (ex. v1.23 → v1.24) sur la ligne juste en dessous. -->
-<div class="credits-section"><h3><i class="ti ti-code"></i>Développement</h3><p>Préversion v1.47 - Calendrier de l'Avent 2026</p></div>
+<div class="credits-section"><h3><i class="ti ti-code"></i>Développement</h3><p>Préversion v1.49 - Calendrier de l'Avent 2026</p></div>
 </div>
 </div>
 <div id="velov-pane" class="tab-pane">
