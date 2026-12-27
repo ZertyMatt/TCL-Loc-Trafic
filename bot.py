@@ -42,7 +42,6 @@ for _name in ("httpx", "httpcore"):
 
 DISCORD_TOKEN = os.environ["DISCORD_TOKEN"]
 CHANNEL_ID = int(os.environ["CHANNEL_ID"])
-GUILD_ID = os.environ.get("GUILD_ID")  # optionnel, accélère la sync des slash commands en dev
 
 TZ = ZoneInfo("Europe/Paris")
 POLL_INTERVAL_SECONDS = 60
@@ -139,7 +138,13 @@ intents = discord.Intents.none()
 intents.guilds = True
 bot = discord.Client(intents=intents, max_messages=None, chunk_guilds_at_startup=False,
                      member_cache_flags=discord.MemberCacheFlags.none())
-tree = app_commands.CommandTree(bot)
+# Commandes utilisables sur le serveur, en MP avec le bot et dans les MP / groupes
+# entre personnes (cette dernière option demande l'« installation utilisateur »).
+tree = app_commands.CommandTree(
+    bot,
+    allowed_installs=app_commands.AppInstallationType(guild=True, user=True),
+    allowed_contexts=app_commands.AppCommandContext(guild=True, dm_channel=True, private_channel=True),
+)
 
 
 # ======================================================================
@@ -563,6 +568,8 @@ async def check_traffic_updates(channel) -> None:
                 allowed_mentions=discord.AllowedMentions(roles=True),
             )
             _stats["discord_sent"] += 1
+            await ensure_dm_subs()
+            await send_dm_alerts(d)
         except Exception:
             _stats["discord_errors"] += 1
             failed.add(d["id"])
@@ -605,6 +612,71 @@ async def poll_loop() -> None:
 #  DISCORD : slash commands
 # ======================================================================
 
+# ---------- Abonnements MP : en mémoire + Upstash (hash "discord:dm") ----------
+DM_SUBS_KEY = "discord:dm"
+_dm_subs: dict[int, list[str]] = {}  # user_id -> lignes
+_dm_loaded = False
+
+
+async def ensure_dm_subs() -> bool:
+    """Charge les abonnements MP (une fois). False si Upstash est injoignable."""
+    global _dm_loaded
+    if _dm_loaded or not _redis_enabled():
+        return True
+    try:
+        data = await redis_cmd("HGETALL", DM_SUBS_KEY)
+    except Exception as error:
+        log.warning("Chargement des abonnements MP impossible : %s", error)
+        return False
+    if not _dm_loaded:  # un autre appel a pu charger entre-temps
+        for uid, lines in zip(data[::2], data[1::2]):
+            _dm_subs[int(uid)] = lines.split(",")
+        _dm_loaded = True
+    return True
+
+
+async def set_dm_subs(user_id: int, lines: set[str]) -> None:
+    ordered = sorted(lines, key=_natural_sort_key)
+    if _redis_enabled():
+        if ordered:
+            await redis_cmd("HSET", DM_SUBS_KEY, str(user_id), ",".join(ordered))
+        else:
+            await redis_cmd("HDEL", DM_SUBS_KEY, str(user_id))
+    if ordered:
+        _dm_subs[user_id] = ordered
+    else:
+        _dm_subs.pop(user_id, None)
+
+
+def _in_server(interaction: discord.Interaction) -> bool:
+    """True si le bot est installé sur le serveur où la commande est lancée."""
+    return interaction.guild is not None and interaction.is_guild_integration()
+
+
+async def _current_subs(interaction: discord.Interaction) -> list[str]:
+    """Rôles TCL-* sur le serveur, abonnements MP partout ailleurs."""
+    if _in_server(interaction):
+        return _user_subscribed_lines(interaction.user)
+    await ensure_dm_subs()
+    return _dm_subs.get(interaction.user.id, [])
+
+
+async def send_dm_alerts(d: dict) -> None:
+    cibles = [uid for uid, lignes in _dm_subs.items() if d["ligne"] in lignes]
+    for uid in cibles:
+        try:
+            user = bot.get_user(uid) or await bot.fetch_user(uid)
+            await user.send(d["message"])
+            _stats["discord_sent"] += 1
+        except discord.Forbidden:
+            log.warning("MP refusé par %s (ligne %s)", uid, d["ligne"])
+            _stats["discord_errors"] += 1
+        except Exception:
+            _stats["discord_errors"] += 1
+            log.exception("MP échoué vers %s", uid)
+        await asyncio.sleep(0.05)
+
+
 async def line_autocomplete(interaction: discord.Interaction, current: str) -> list[app_commands.Choice[str]]:
     if not VALID_LINES:
         return []
@@ -644,7 +716,7 @@ async def subscribed_autocomplete(interaction: discord.Interaction, current: str
     current = current.upper()
     return [
         app_commands.Choice(name=line, value=line)
-        for line in _user_subscribed_lines(interaction.user)
+        for line in await _current_subs(interaction)
         if current in line
     ][:25]
 
@@ -661,6 +733,10 @@ async def subscribed_autocomplete(interaction: discord.Interaction, current: str
 async def subscribe(interaction: discord.Interaction, add: str = None, rmv: str = None):
     a_ajouter = _parse_lines(add)
     a_retirer = _parse_lines(rmv)
+
+    if not _in_server(interaction):
+        await _subscribe_dm(interaction, a_ajouter, a_retirer)
+        return
 
     # Sans option : liste des abonnements
     if not a_ajouter and not a_retirer:
@@ -728,6 +804,40 @@ async def subscribe(interaction: discord.Interaction, add: str = None, rmv: str 
             )
 
     await interaction.followup.send("\n".join(messages), ephemeral=True)
+
+
+async def _subscribe_dm(interaction: discord.Interaction, add: list[str], rmv: list[str]) -> None:
+    await interaction.response.defer(ephemeral=True)
+    if not await ensure_dm_subs():
+        await interaction.followup.send("Base indisponible, réessaie dans un instant.", ephemeral=True)
+        return
+
+    invalides = [l for l in add if VALID_LINES and l not in VALID_LINES]
+    actuels = set(_dm_subs.get(interaction.user.id, []))
+    nouveaux = (actuels | (set(add) - set(invalides))) - set(rmv)
+
+    if nouveaux != actuels:
+        # On vérifie qu'on peut écrire en MP avant d'enregistrer un premier abonnement
+        if not actuels:
+            try:
+                await interaction.user.send("🔔 Tes alertes trafic TCL arriveront ici.")
+            except discord.Forbidden:
+                await interaction.followup.send(
+                    "Je ne peux pas t'envoyer de MP : vérifie tes réglages de confidentialité.", ephemeral=True
+                )
+                return
+        try:
+            await set_dm_subs(interaction.user.id, nouveaux)
+        except Exception as error:
+            log.warning("Sauvegarde MP échouée : %s", error)
+            await interaction.followup.send("Sauvegarde impossible, réessaie dans un instant.", ephemeral=True)
+            return
+
+    lignes = ", ".join(f"**{l}**" for l in sorted(nouveaux, key=_natural_sort_key))
+    message = "🔔 **Tes abonnements en MP**\n" + lignes if lignes else "Tu n'es abonné à aucune ligne en MP."
+    if invalides:
+        message += "\nLigne(s) inconnue(s) ignorée(s) : **" + "**, **".join(invalides) + "**"
+    await interaction.followup.send(message, ephemeral=True)
 
 
 def _split_long(text: str, max_len: int) -> list[str]:
@@ -849,8 +959,8 @@ async def traffic(interaction: discord.Interaction, ligne: str = None):
             return
         lignes_cibles = {ligne}
     else:
-        # Lignes déduites des rôles TCL-* que possède l'utilisateur
-        lignes_cibles = set(_user_subscribed_lines(interaction.user))
+        # Rôles TCL-* sur le serveur, abonnements MP sinon
+        lignes_cibles = set(await _current_subs(interaction))
         if not lignes_cibles:
             await interaction.followup.send(
                 "Tu n'es abonné à aucune ligne. Utilise `/sub add:C1` ou précise une ligne avec `/traffic ligne:`.",
@@ -938,6 +1048,9 @@ async def status_cmd(interaction: discord.Interaction):
 
 
 @tree.command(name="test_last_alert", description="(test) Poste tout de suite la dernière perturbation TCL mise à jour")
+@app_commands.guild_only()
+@app_commands.allowed_installs(guilds=True, users=False)
+@app_commands.default_permissions(administrator=True)
 async def test_last_alert(interaction: discord.Interaction):
     await interaction.response.defer(ephemeral=True)
 
@@ -1570,12 +1683,12 @@ def _poll_done(task: asyncio.Task) -> None:
 async def on_ready():
     global _poll_task
     try:
-        if GUILD_ID:
-            guild = discord.Object(id=int(GUILD_ID))
-            tree.copy_global_to(guild=guild)
+        # Sync globale (remplace les anciennes commandes, dont /subscribe et /unsubscribe)
+        await tree.sync()
+        # Supprime les commandes restées enregistrées sur les serveurs (doublons)
+        for guild in bot.guilds:
+            tree.clear_commands(guild=guild)
             await tree.sync(guild=guild)
-        else:
-            await tree.sync()
         log.info("Connecté en tant que %s — commandes synchronisées", bot.user)
     except Exception:
         log.exception("Sync des commandes échouée (les alertes démarrent quand même)")
