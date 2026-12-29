@@ -885,6 +885,11 @@ span.search-stats { padding:0 10px !important; letter-spacing:0; }
 <label><input type="checkbox" id="filter-cars" checked onchange="filterLines()"><span class="dot" style="background:#0075BF"></span>Cars Région</label>
 <label><input type="checkbox" id="filter-relais" checked onchange="filterLines()"><span class="dot" style="background:#FDC300"></span>Bus relais</label>
 </div>
+<div class="tab-header">Affichage de la carte</div>
+<div class="reglages">
+<label>Thème du plan<select id="set-theme"><option value="dark">Sombre</option><option value="positron">Clair</option><option value="liberty">Couleurs</option></select></label>
+<label>À l'ouverture<select id="set-start"><option value="last">Dernière vue</option><option value="gps">Ma position, si activée</option></select></label>
+</div>
 <div class="tab-header">Toutes les lignes</div>
 <div id="lines-list" class="info-list"><div class="info-empty"><i class="ti ti-loader-2 spin"></i>Chargement...</div></div>
 </div>
@@ -895,7 +900,7 @@ span.search-stats { padding:0 10px !important; letter-spacing:0; }
 <div class="credits-section"><h3><i class="ti ti-database"></i>Sources de données</h3><p>Données fournies par <a href="https://data.grandlyon.com" target="_blank">data.grandlyon.com</a><br>Viavélo : flux GBFS Ecovélo</p></div>
 <div class="credits-section"><h3><i class="ti ti-map-2"></i>Cartographie</h3><p><a href="https://openfreemap.org" target="_blank">OpenFreeMap</a> © OpenMapTiles<br>Données © <a href="https://www.openstreetmap.org" target="_blank">OpenStreetMap</a></p></div>
 <!-- ⚠️ VERSION : à chaque modification de ce fichier, augmenter le numéro de version de +1 (ex. v1.23 → v1.24) sur la ligne juste en dessous. -->
-<div class="credits-section"><h3><i class="ti ti-code"></i>Développement</h3><p>Préversion v1.51 - Tracé Navigône NAVI1 - 2026</p></div>
+<div class="credits-section"><h3><i class="ti ti-code"></i>Développement</h3><p>Préversion v1.52 - Juste avant le nouvel an 2027 - 2026</p></div>
 </div>
 </div>
 <div id="near-pane" class="tab-pane">
@@ -3248,6 +3253,7 @@ function requestHeadingTrace(line) {
  loadTraces(line).then(tr => {
   if (!tr) return;               // échec : nouvel essai dans une minute
   traceReady.set(line, tr);
+  busMarkers.forEach(e => { if (canonLine(e.bus.line) === line) { e.hash = null; delete e.bus._cap; } });
   scheduleBusUpdate();
  });
 }
@@ -3306,11 +3312,31 @@ function headingFromTrace(bus) {
  return bus._cap = cap;
 }
 
+// Sens de marche inconnu : axe du tracé le plus proche, du côté indiqué par le GPS
+function axisHeading(bus) {
+ const lat = parseFloat(bus.lat), lon = parseFloat(bus.lon);
+ let best = null;
+ (traceReady.get(canonLine(bus.line)) || []).forEach(t => {
+  const n = nearestOnTrace(t, lat, lon);
+  if (n.d < 150 && (!best || n.d < best.n.d)) best = { t, n };
+ });
+ if (!best) return null;
+ const cap = bearingBetween(best.t.g[best.n.i], best.t.g[best.n.i + 1]);
+ const gps = Number(bus.bearing);
+ const inverse = gps && Math.cos((gps - cap) * Math.PI / 180) < 0;
+ return Math.round((cap + (inverse ? 180 : 0)) % 360);
+}
+
 // Angle de la flèche, ou null s'il n'y a pas de flèche
 function busCap(bus) {
  const has = busHasDirection(bus), b = Number(bus.bearing);
+ const navi = /^NAVI/.test(canonLine(bus.line));
+ if (navi) {
+  const c = headingFromTrace(bus) ?? axisHeading(bus);
+  if (c !== null) return c;
+ }
  if (has && isFinite(b) && b !== 0) return b;
- const t = /^NAVI/.test(canonLine(bus.line)) ? null : headingFromTrace(bus);
+ const t = navi ? null : headingFromTrace(bus);
  if (t !== null) return t;
  return has ? (isFinite(b) ? b : 0) : null;
 }
@@ -4611,26 +4637,74 @@ setTimeout(() => map.invalidateSize(), 200);
  // Métro C interrompu jusqu'à la reprise du 31/03/2027 ; retour automatique à la normale ensuite
  const C_OFF = Date.now() < new Date("2027-03-31T00:00:00+02:00").getTime();
 
- async function drawNetwork() {
+ const drawn = new Map;   // ligne -> calque
+ const shownType = l => {
+  const t = getLineType(l);
+  const box = document.getElementById("filter-" + (t === "funiculaire" ? "funi" : t));
+  return box ? box.checked : true;
+ };
+
+ async function drawLine(canon, raw, group) {
+  let traces = await loadTracesWhenReady(raw, 2);
+  if (!traces.length && canon !== raw) traces = await loadTracesWhenReady(canon, 2);
+  const aller = traces.filter(t => !t.s || t.s === "A");
+  const off = C_OFF && canon === "C";
+  const list = aller.length ? aller : traces;
+  const heavy = isHeavy(raw);
+  list.forEach(t => {
+   const p = L.polyline(t.g, {
+    renderer, interactive: false, color: off ? "#8A93A6" : lineColor(canon) || "#91A6D9",
+    weight: getLineType(canon) === "metro" ? 5 : heavy ? 3.5 : 1.8, opacity: off ? .7 : heavy ? .75 : .45, dashArray: off ? "6 10" : null
+   }).addTo(group);
+   if (!heavy) p.bringToBack();
+  });
+  if (off && list.length) {
+   const g = list.reduce((x, y) => y.g.length > x.g.length ? y : x).g;
+   L.tooltip({ permanent: true, direction: "right", offset: [ 8, 0 ] })
+    .setLatLng(g[g.length >> 1]).setContent("Métro C interrompu · reprise le 31/03").addTo(group);
+  }
+ }
+
+ let queue = [], workers = 0;
+ async function work() {
+  workers++;
+  while (queue.length) {
+   const [ canon, raw, group ] = queue.shift();
+   await drawLine(canon, raw, group);
+  }
+  workers--;
+ }
+
+ function syncNetwork() {
   const lines = new Map([ [ "NAVI1", "NAVI1" ] ]);
   if (C_OFF) lines.set("C", "C");
-  allStops.forEach(s => linesOf(s).forEach(l => { if (isHeavy(l)) lines.set(canonLine(l), l); }));
+  allStops.forEach(s => linesOf(s).forEach(l => lines.set(canonLine(l), l)));
+  allLines.forEach(l => lines.set(canonLine(l), l));
   for (const [ canon, raw ] of lines) {
-   let traces = await loadTracesWhenReady(raw, 3);
-   if (!traces.length && canon !== raw) traces = await loadTracesWhenReady(canon, 3);
-   const aller = traces.filter(t => !t.s || t.s === "A");
-   const off = C_OFF && canon === "C";
-   const list = aller.length ? aller : traces;
-   list.forEach(t => L.polyline(t.g, {
-    renderer, interactive: false, color: off ? "#8A93A6" : lineColor(canon) || "#91A6D9",
-    weight: getLineType(canon) === "metro" ? 5 : 3.5, opacity: off ? .7 : .75, dashArray: off ? "6 10" : null
-   }).addTo(reseau));
-   if (off && list.length) {
-    const g = list.reduce((x, y) => y.g.length > x.g.length ? y : x).g;
-    L.tooltip({ permanent: true, direction: "right", offset: [ 8, 0 ] })
-     .setLatLng(g[g.length >> 1]).setContent("Métro C interrompu · reprise le 31/03").addTo(reseau);
+   let group = drawn.get(canon);
+   if (!shownType(raw)) {
+    if (group) reseau.removeLayer(group);
+    continue;
    }
+   if (!group) {
+    drawn.set(canon, group = L.layerGroup());
+    const item = [ canon, raw, group ];
+    if (isHeavy(raw)) queue.unshift(item); else queue.push(item);
+   }
+   reseau.addLayer(group);
   }
+  while (workers < 4 && queue.length) work();
+ }
+
+ async function drawNetwork() {
+  const refilter = window.filterLines;
+  let timer = null;
+  window.filterLines = (...args) => {
+   refilter(...args);
+   clearTimeout(timer);
+   timer = setTimeout(syncNetwork, 200);
+  };
+  syncNetwork();
   if (C_OFF) {
    const relais = await loadTracesWhenReady("BRMC", 3);
    [ [ "#EEF1F9", 10 ], [ lineColor("BRMC") || "#EC6608", 6 ] ].forEach(([ color, weight ]) =>
@@ -4666,7 +4740,7 @@ setTimeout(() => map.invalidateSize(), 200);
   const color = lineColor(lines[0] || "") || STOP_COLOR;
   const one = st.stops.length === 1 ? st.stops[0] : null;
   return L.circleMarker([ st.lat, st.lon ], Object.assign(stopCircleStyle(color, false), { bubblingMouseEvents: false }))
-   .bindTooltip(covoitEsc(st.nom), { direction: "top", offset: [ 0, -8 ] })
+   .bindTooltip(`<span class="tt-nom" style="--tt-c:${color}">${covoitEsc(st.nom)}</span><span class="tt-lignes">${lines.slice(0, 6).map(l => lineImgHtml(l, "16px")).join("")}</span>`, { direction: "top", offset: [ 0, -8 ], className: "tt-stop" })
    .bindPopup(() => one ? stopPopupHtml(one.nom, one.id, color, st.lat, st.lon) : stationPopupHtml(st, color),
     { maxWidth: 270, className: "tcl-popup" });
  }
@@ -4972,6 +5046,48 @@ Lycée Louis Armand – Gleizé|46.00103926|4.705033703|10`.split("\n").map((row
  // actualisation des départs ; réessaie vite tant que les arrêts ne sont pas chargés
  setInterval(() => { if (!document.hidden && active()) render(); }, 30000);
  setInterval(() => { if (pos && active() && !allStops.length) render(); }, 3000);
+})();
+</script>
+<style>
+.leaflet-tooltip { background:#0E1729; color:#EEF1F9; border:1px solid rgba(238,241,249,.14); border-radius:10px; padding:7px 11px; font-weight:600; box-shadow:0 6px 20px rgba(0,0,0,.45); }
+.leaflet-tooltip-top::before { border-top-color:#0E1729; }
+.leaflet-tooltip-bottom::before { border-bottom-color:#0E1729; }
+.leaflet-tooltip-left::before { border-left-color:#0E1729; }
+.leaflet-tooltip-right::before { border-right-color:#0E1729; }
+.tt-nom { display:block; border-left:3px solid var(--tt-c); padding-left:7px; }
+.tt-lignes { display:flex; gap:4px; margin-top:6px; }
+.reglages { display:grid; gap:8px; padding:8px 12px 14px; }
+.reglages label { display:flex; justify-content:space-between; align-items:center; gap:10px; }
+.reglages select { background:#17233A; color:#EEF1F9; border:0; border-radius:8px; padding:6px 8px; font:inherit; }
+</style>
+<script>
+(() => {
+ const read = (k, d) => { try { return localStorage.getItem(k) || d; } catch (e) { return d; } };
+ const write = (k, v) => { try { localStorage.setItem(k, v); } catch (e) {} };
+ const theme = document.getElementById("set-theme"), start = document.getElementById("set-start");
+
+ function applyTheme() {
+  map.eachLayer(l => {
+   if (l.getMaplibreMap) l.getMaplibreMap().setStyle("https://tiles.openfreemap.org/styles/" + theme.value);
+  });
+ }
+ theme.value = read("tcl-map-theme", "dark");
+ if (theme.value !== "dark") applyTheme();
+ theme.onchange = () => { write("tcl-map-theme", theme.value); applyTheme(); };
+
+ // La dernière vue est déjà chargée : elle reste si la position est refusée ou introuvable
+ function locate() {
+  if (!navigator.geolocation) return;
+  let moved = false;
+  const stop = () => moved = true;
+  map.once("dragstart zoomstart", stop);
+  navigator.geolocation.getCurrentPosition(g => {
+   if (!moved) map.setView([ g.coords.latitude, g.coords.longitude ], 16);
+  }, () => {}, { timeout: 8000, maximumAge: 60000 });
+ }
+ start.value = read("tcl-map-start", "last");
+ if (start.value === "gps") locate();
+ start.onchange = () => { write("tcl-map-start", start.value); if (start.value === "gps") locate(); };
 })();
 </script>
 </body>
