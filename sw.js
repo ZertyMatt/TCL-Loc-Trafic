@@ -1,5 +1,5 @@
 // Service worker minimal : rend l'appli installable et garde la page en secours si le réseau (ou le service qui se réveille) ne répond pas
-const CACHE = 'tcl-localisation-v1';
+const CACHE = 'tcl-localisation-v2';
 self.addEventListener('install', () => self.skipWaiting());
 self.addEventListener('activate', e => e.waitUntil(
     caches.keys().then(ks => Promise.all(ks.filter(k => k !== CACHE).map(k => caches.delete(k)))).then(() => self.clients.claim())

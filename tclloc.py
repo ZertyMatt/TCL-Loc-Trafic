@@ -524,7 +524,7 @@ LINE_SOURCES = [   # (famille, datapusher, couche WFS)
     ('bus',  'tcllignebus_3',  'tcllignebus_2_0_0'),
     ('tram', 'tcllignetram_3', 'tcllignetram_2_0_0'),
     ('mf',   'tcllignemf_3',   'tcllignemf_2_0_0'),   # métro + funiculaire
-    ('fluv', 'tcllignefluv_3', 'tcllignefluv_2_0_0',
+    ('fluv', 'tcllignefluv_3', 'tcllignefluv',
      'https://data.grandlyon.com/fr/datapusher/ws/rdata/tcl_sytral.tcllignefluv_3/all.json?maxfeatures=-1&start=1&filename=ligne-de-transport-fluvial-navigone-du-reseau-transports-en-commun-lyonnais&sortby=gid'),
 ]
 SENS_CODE = {'aller': 'A', 'retour': 'R'}
