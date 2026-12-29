@@ -9,6 +9,7 @@
   "passages":       "https://data.grandlyon.com/fr/datapusher/ws/rdata/tcl_sytral.tclpassagearret/all.json?maxfeatures=-1&start=1",
   "bus_siri":       "https://data.grandlyon.com/siri-lite/2.0/vehicle-monitoring.json",
   "lines_meta":     "https://data.grandlyon.com/fr/datapusher/ws/rdata/tcl_sytral.{meta}/all.json?maxfeatures=-1&start=1",
+  "lines_fluv_meta": "https://data.grandlyon.com/fr/datapusher/ws/rdata/tcl_sytral.tcllignefluv_3/all.json?maxfeatures=-1&start=1&filename=ligne-de-transport-fluvial-navigone-du-reseau-transports-en-commun-lyonnais&sortby=gid",
   "lines_wfs":      "https://data.grandlyon.com/geoserver/sytral/ows?SERVICE=WFS&VERSION=2.0.0&request=GetFeature&typename=sytral:tcl_sytral.{wfs}&outputFormat=application/json&SRSNAME=EPSG:4171",
   "covoit_dp":      "https://data.grandlyon.com/fr/datapusher/ws/rdata/",
   "covoit_wfs":     "https://data.grandlyon.com/geoserver/sytral/ows?SERVICE=WFS&VERSION=2.0.0&request=GetFeature&typename=sytral:tcl_sytral.covoiturage_ligne&outputFormat=application/json&SRSNAME=EPSG:4171",

@@ -524,6 +524,8 @@ LINE_SOURCES = [   # (famille, datapusher, couche WFS)
     ('bus',  'tcllignebus_3',  'tcllignebus_2_0_0'),
     ('tram', 'tcllignetram_3', 'tcllignetram_2_0_0'),
     ('mf',   'tcllignemf_3',   'tcllignemf_2_0_0'),   # métro + funiculaire
+    ('fluv', 'tcllignefluv_3', 'tcllignefluv_2_0_0',
+     'https://data.grandlyon.com/fr/datapusher/ws/rdata/tcl_sytral.tcllignefluv_3/all.json?maxfeatures=-1&start=1&filename=ligne-de-transport-fluvial-navigone-du-reseau-transports-en-commun-lyonnais&sortby=gid'),
 ]
 SENS_CODE = {'aller': 'A', 'retour': 'R'}
 
@@ -563,11 +565,14 @@ def download_tmp(url, timeout, tries=3):
             time.sleep(2 * attempt)
     return None
 
-def load_line_family(kind, meta_name, wfs_name):
+def load_line_family(kind, meta_name, wfs_name, meta_url=None):
     """Charge une famille (bus, tram, métro) en flux : une seule feature en mémoire à la fois."""
     with measure(f"lines/{kind} (total)"):
-        meta = get_json_retry(f'lines-{kind}-meta',
-            U('lines_meta', "https://data.grandlyon.com/fr/datapusher/ws/rdata/tcl_sytral.{meta}/all.json?maxfeatures=-1&start=1").format(meta=meta_name))
+        if meta_url:
+            meta_url = U(f'lines_{kind}_meta', meta_url)
+        else:
+            meta_url = U('lines_meta', "https://data.grandlyon.com/fr/datapusher/ws/rdata/tcl_sytral.{meta}/all.json?maxfeatures=-1&start=1").format(meta=meta_name)
+        meta = get_json_retry(f'lines-{kind}-meta', meta_url)
         info = {v.get('code_trace'): v for v in (meta or {}).get('values', [])}
         del meta
 
