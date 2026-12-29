@@ -849,6 +849,7 @@ span.search-stats { padding:0 10px !important; letter-spacing:0; }
 <nav class="header-tabs" role="tablist">
 <button class="header-tab active" data-tab="traffic" title="Infos trafic" aria-label="Infos trafic"><i class="ti ti-alert-triangle"></i><span class="tab-label">Infos trafic</span></button>
 <button class="header-tab" data-tab="accessibility" title="Accessibilité" aria-label="Accessibilité"><i class="ti ti-wheelchair"></i><span class="tab-label">Accessibilité</span></button>
+<button class="header-tab" data-tab="near" title="Autour de moi" aria-label="Autour de moi"><i class="ti ti-current-location"></i><span class="tab-label">Autour</span></button>
 <button class="header-tab" data-tab="stops" title="Arrêts" aria-label="Arrêts"><i class="ti ti-bus-stop"></i><span class="tab-label">Arrêts</span></button>
 <button class="header-tab" data-tab="lines" title="Lignes" aria-label="Lignes"><i class="ti ti-list"></i><span class="tab-label">Lignes</span></button>
 <button class="header-tab" data-tab="velov" title="Vélos libre service" aria-label="Vélos libre service"><i class="ti ti-bike"></i><span class="tab-label">Vélos</span></button>
@@ -895,6 +896,12 @@ span.search-stats { padding:0 10px !important; letter-spacing:0; }
 <!-- ⚠️ VERSION : à chaque modification de ce fichier, augmenter le numéro de version de +1 (ex. v1.23 → v1.24) sur la ligne juste en dessous. -->
 <div class="credits-section"><h3><i class="ti ti-code"></i>Développement</h3><p>Préversion v1.49 - Calendrier de l'Avent 2026</p></div>
 </div>
+</div>
+<div id="near-pane" class="tab-pane">
+<div class="tab-header">Autour de moi</div>
+<div class="near-actions"><button id="near-gps">Me localiser</button><button id="near-pick">Choisir sur la carte</button></div>
+<div id="near-status" class="near-status" aria-live="polite">Localise-toi ou choisis un point pour voir les départs, Vélo'v et parcs relais proches.</div>
+<div id="near-list" class="info-list"></div>
 </div>
 <div id="velov-pane" class="tab-pane">
 <div class="search-bar">
@@ -4748,6 +4755,173 @@ Lycée Louis Armand – Gleizé|46.00103926|4.705033703|10`.split("\n").map((row
 
  load();
  setInterval(() => { if (!document.hidden) load(); }, 60000);
+})();
+</script>
+<style>
+.near-actions { display:flex; gap:8px; padding:12px 14px 4px; flex-shrink:0; }
+.near-actions button { flex:1; padding:9px; border:1px solid var(--glass-border-strong); border-radius:10px; background:var(--glass-bg-light); color:var(--text-primary); font-family:inherit; font-size:12px; font-weight:600; cursor:pointer; }
+.near-actions button.on { background:#EEF1F9; color:#0A111F; }
+.near-status { padding:4px 16px 6px; font-size:12px; color:var(--text-secondary); flex-shrink:0; }
+#near-list { padding:4px 14px 14px; }
+.near-h { font-size:13px; font-weight:700; margin:14px 0 8px; color:var(--text-primary); }
+/* zone de survol fixe, seul l'enfant se soulève */
+.near-hit { margin-bottom:8px; cursor:pointer; }
+.near-card { pointer-events:none; display:flex; flex-direction:column; gap:8px; padding:12px; border-radius:16px; background:#17233A; color:var(--text-primary); font-size:12px; transition:transform .18s ease; }
+.near-hit:hover .near-card, .near-hit:focus-visible .near-card { transform:translateY(-6px) scale(1.04); }
+.near-top { display:flex; justify-content:space-between; gap:8px; font-size:13px; }
+.near-top span { color:var(--text-secondary); flex-shrink:0; }
+@media (prefers-reduced-motion:reduce) { .near-card { transition:none; } }
+</style>
+<script>
+(() => {
+ const $ = id => document.getElementById(id);
+ const layer = L.layerGroup().addTo(map);
+ let pos = null, shownAt = null, watch = null, dot = null, halo = null, seq = 0, picking = null;
+ const dist = (la, lo) => map.distance([ pos.lat, pos.lon ], [ la, lo ]);
+ const fmt = d => d < 1000 ? Math.max(10, Math.round(d / 10) * 10) + " m" : (d / 1000).toFixed(1).replace(".", ",") + " km";
+ const status = t => $("near-status").textContent = t;
+ const active = () => $("near-pane").classList.contains("active");
+
+ // centre le point dans la partie visible (au-dessus du panneau sur mobile)
+ function goTo(ll, z) {
+  const off = IS_MOBILE() && !$("info-panel").classList.contains("collapsed") ? $("info-panel").offsetHeight / 2 : 0;
+  map.flyTo(map.unproject(map.project(ll, z).add([ 0, off ]), z), z, { duration: .8 });
+ }
+
+ function setPos(lat, lon, acc, recenter) {
+  pos = { lat: lat, lon: lon };
+  if (!dot) {
+   halo = L.circle([ lat, lon ], { radius: 0, color: "#4763B8", weight: 1, fillOpacity: .12, interactive: false }).addTo(layer);
+   dot = L.circleMarker([ lat, lon ], { radius: 8, color: "#fff", weight: 3, fillColor: "#2F6BFF", fillOpacity: 1, interactive: false }).addTo(layer);
+  }
+  dot.setLatLng([ lat, lon ]);
+  halo.setLatLng([ lat, lon ]).setRadius(acc || 0);
+  if (recenter) goTo([ lat, lon ], 17);
+  if (recenter || !shownAt || map.distance(shownAt, [ lat, lon ]) > 40) render();
+ }
+
+ function stopWatch() {
+  if (watch !== null) navigator.geolocation.clearWatch(watch);
+  watch = null;
+  $("near-gps").classList.remove("on");
+  $("near-gps").textContent = "Me localiser";
+ }
+ function cancelPick() {
+  if (picking) map.off("click", picking);
+  picking = null;
+  $("near-pick").classList.remove("on");
+ }
+
+ $("near-gps").onclick = () => {
+  cancelPick();
+  if (watch !== null) return stopWatch(), status("Suivi arrêté.");
+  if (!navigator.geolocation) return status("Géolocalisation indisponible : choisis un point sur la carte.");
+  let first = true;
+  status("Localisation…");
+  $("near-gps").classList.add("on");
+  $("near-gps").textContent = "Arrêter le suivi";
+  watch = navigator.geolocation.watchPosition(g => {
+   const c = g.coords;
+   setPos(c.latitude, c.longitude, c.accuracy, first);
+   first = false;
+   status("Position suivie, précision " + fmt(c.accuracy) + ".");
+  }, e => {
+   if (e.code !== 1 && !first) return;
+   stopWatch();
+   status(e.code === 1 ? "Position refusée : autorise-la dans le navigateur ou choisis un point." : "Position introuvable : réessaie ou choisis un point.");
+  }, { enableHighAccuracy: true, maximumAge: 10000, timeout: 15000 });
+ };
+
+ $("near-pick").onclick = () => {
+  stopWatch();
+  if (picking) return cancelPick();
+  status("Touche la carte à l'endroit voulu.");
+  $("near-pick").classList.add("on");
+  picking = e => {
+   cancelPick();
+   status("Point choisi sur la carte.");
+   setPos(e.latlng.lat, e.latlng.lng, 0, true);
+  };
+  map.on("click", picking);
+ };
+
+ function nearStops() {
+  const groups = new Map;
+  allStops.forEach(s => {
+   const lat = parseFloat(s.lat), lon = parseFloat(s.lon);
+   if (isNaN(lat) || isNaN(lon)) return;
+   const d = dist(lat, lon);
+   if (d > 700) return;
+   const k = normStopName(s.nom);
+   const g = groups.get(k) || { nom: s.nom, d: d, lat: lat, lon: lon, ids: [] };
+   if (d < g.d) Object.assign(g, { d: d, lat: lat, lon: lon });
+   g.ids.push(s.id);
+   groups.set(k, g);
+  });
+  return [ ...groups.values() ].sort((a, b) => a.d - b.d).slice(0, 4);
+ }
+
+ async function passages(ids) {
+  const res = await Promise.all(ids.slice(0, 8).map(id => fetch(API_BASE + "/api/stop-passages/" + encodeURIComponent(id))
+   .then(r => r.ok ? r.json() : null).catch(() => null)));
+  if (res.every(r => !r)) return '<div class="bp-row">Passages indisponibles</div>';
+  const seen = new Set;
+  return stopTheoryRowsHtml(res.flatMap(r => r && r.values || []).sort((a, b) => a.m - b.m).filter(v => {
+   const k = v.l + "|" + v.h;
+   return !seen.has(k) && seen.add(k);
+  }).slice(0, 5));
+ }
+
+ function card(box, title, d, body, ll, popup) {
+  const el = document.createElement("div");
+  el.className = "near-hit";
+  el.tabIndex = 0;
+  el.innerHTML = `<div class="near-card"><div class="near-top"><b>${covoitEsc(title)}</b><span>${fmt(d)}</span></div>${body}</div>`;
+  el.onclick = () => {
+   goTo(ll, 17);
+   if (popup) map.once("moveend", () => L.popup({ maxWidth: 270, className: "tcl-popup" }).setLatLng(ll).setContent(popup()).openOn(map));
+  };
+  el.onkeydown = e => { if (e.key === "Enter") el.click(); };
+  box.appendChild(el);
+  return el;
+ }
+ const head = (box, t) => box.insertAdjacentHTML("beforeend", `<div class="near-h">${t}</div>`);
+
+ async function render() {
+  if (!pos) return;
+  const my = ++seq;
+  shownAt = [ pos.lat, pos.lon ];
+  const stops = nearStops();
+  const html = await Promise.all(stops.map(s => passages(s.ids)));
+  if (my !== seq) return;
+  const box = document.createDocumentFragment(), wrap = document.createElement("div");
+  head(wrap, "Prochains départs");
+  stops.forEach((s, i) => card(wrap, s.nom, s.d, html[i], [ s.lat, s.lon ]));
+  if (!stops.length) wrap.insertAdjacentHTML("beforeend", '<div class="bp-row">Aucun arrêt à moins de 700 m</div>');
+
+  const velos = velovNearStop(pos.lat, pos.lon, 3, 700);
+  head(wrap, "Vélos libre service");
+  velos.forEach(({ v: v }) => {
+   const la = parseFloat(v.lat), lo = parseFloat(v.lng);
+   card(wrap, v.name || "Station", dist(la, lo), `<div>${v.available_bikes || 0} vélos, ${v.available_bike_stands || 0} places libres</div>`, [ la, lo ], () => velovPopupHtml(v));
+  });
+  if (!velos.length) wrap.insertAdjacentHTML("beforeend", '<div class="bp-row">Aucune station à moins de 700 m</div>');
+
+  const parks = parkingsData.map(p => ({ p: p, d: dist(p.lat, p.lon) })).filter(x => x.d < 3000).sort((a, b) => a.d - b.d).slice(0, 3);
+  head(wrap, "Parcs relais");
+  parks.forEach(({ p: p, d: d }) => {
+   const tr = parkingTrOf(p), libres = tr && tr.libres != null ? tr.libres + " places libres" : "Disponibilité inconnue";
+   card(wrap, p.nom, d, `<div>${libres}</div>`, [ p.lat, p.lon ], () => parkingPopupHtml(p));
+  });
+  if (!parks.length) wrap.insertAdjacentHTML("beforeend", '<div class="bp-row">Aucun parc relais à moins de 3 km</div>');
+  const list = $("near-list"), top = list.scrollTop;
+  list.replaceChildren(...wrap.childNodes);
+  list.scrollTop = top;
+ }
+
+ // actualisation des départs ; réessaie vite tant que les arrêts ne sont pas chargés
+ setInterval(() => { if (!document.hidden && active()) render(); }, 30000);
+ setInterval(() => { if (pos && active() && !allStops.length) render(); }, 3000);
 })();
 </script>
 </body>
