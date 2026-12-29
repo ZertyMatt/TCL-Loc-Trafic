@@ -900,7 +900,7 @@ span.search-stats { padding:0 10px !important; letter-spacing:0; }
 <div class="credits-section"><h3><i class="ti ti-database"></i>Sources de données</h3><p>Données fournies par <a href="https://data.grandlyon.com" target="_blank">data.grandlyon.com</a><br>Viavélo : flux GBFS Ecovélo</p></div>
 <div class="credits-section"><h3><i class="ti ti-map-2"></i>Cartographie</h3><p><a href="https://openfreemap.org" target="_blank">OpenFreeMap</a> © OpenMapTiles<br>Données © <a href="https://www.openstreetmap.org" target="_blank">OpenStreetMap</a></p></div>
 <!-- ⚠️ VERSION : à chaque modification de ce fichier, augmenter le numéro de version de +1 (ex. v1.23 → v1.24) sur la ligne juste en dessous. -->
-<div class="credits-section"><h3><i class="ti ti-code"></i>Développement</h3><p>Préversion v1.52 - Juste avant le nouvel an 2027 - 2026</p></div>
+<div class="credits-section"><h3><i class="ti ti-code"></i>Développement</h3><p>Préversion v1.52 - Tracé Navigône NAVI1 - 2026</p></div>
 </div>
 </div>
 <div id="near-pane" class="tab-pane">
@@ -4637,74 +4637,26 @@ setTimeout(() => map.invalidateSize(), 200);
  // Métro C interrompu jusqu'à la reprise du 31/03/2027 ; retour automatique à la normale ensuite
  const C_OFF = Date.now() < new Date("2027-03-31T00:00:00+02:00").getTime();
 
- const drawn = new Map;   // ligne -> calque
- const shownType = l => {
-  const t = getLineType(l);
-  const box = document.getElementById("filter-" + (t === "funiculaire" ? "funi" : t));
-  return box ? box.checked : true;
- };
-
- async function drawLine(canon, raw, group) {
-  let traces = await loadTracesWhenReady(raw, 2);
-  if (!traces.length && canon !== raw) traces = await loadTracesWhenReady(canon, 2);
-  const aller = traces.filter(t => !t.s || t.s === "A");
-  const off = C_OFF && canon === "C";
-  const list = aller.length ? aller : traces;
-  const heavy = isHeavy(raw);
-  list.forEach(t => {
-   const p = L.polyline(t.g, {
-    renderer, interactive: false, color: off ? "#8A93A6" : lineColor(canon) || "#91A6D9",
-    weight: getLineType(canon) === "metro" ? 5 : heavy ? 3.5 : 1.8, opacity: off ? .7 : heavy ? .75 : .45, dashArray: off ? "6 10" : null
-   }).addTo(group);
-   if (!heavy) p.bringToBack();
-  });
-  if (off && list.length) {
-   const g = list.reduce((x, y) => y.g.length > x.g.length ? y : x).g;
-   L.tooltip({ permanent: true, direction: "right", offset: [ 8, 0 ] })
-    .setLatLng(g[g.length >> 1]).setContent("Métro C interrompu · reprise le 31/03").addTo(group);
-  }
- }
-
- let queue = [], workers = 0;
- async function work() {
-  workers++;
-  while (queue.length) {
-   const [ canon, raw, group ] = queue.shift();
-   await drawLine(canon, raw, group);
-  }
-  workers--;
- }
-
- function syncNetwork() {
+ async function drawNetwork() {
   const lines = new Map([ [ "NAVI1", "NAVI1" ] ]);
   if (C_OFF) lines.set("C", "C");
-  allStops.forEach(s => linesOf(s).forEach(l => lines.set(canonLine(l), l)));
-  allLines.forEach(l => lines.set(canonLine(l), l));
-  for (const [ canon, raw ] of lines) {
-   let group = drawn.get(canon);
-   if (!shownType(raw)) {
-    if (group) reseau.removeLayer(group);
-    continue;
+  allStops.forEach(s => linesOf(s).forEach(l => { if (isHeavy(l)) lines.set(canonLine(l), l); }));
+  await Promise.all([ ...lines ].map(async ([ canon, raw ]) => {
+   let traces = await loadTracesWhenReady(raw, Infinity);
+   if (!traces.length && canon !== raw) traces = await loadTracesWhenReady(canon, 3);
+   const aller = traces.filter(t => !t.s || t.s === "A");
+   const off = C_OFF && canon === "C";
+   const list = aller.length ? aller : traces;
+   list.forEach(t => L.polyline(t.g, {
+    renderer, interactive: false, color: off ? "#8A93A6" : lineColor(canon) || "#91A6D9",
+    weight: getLineType(canon) === "metro" ? 5 : 3.5, opacity: off ? .7 : .75, dashArray: off ? "6 10" : null
+   }).addTo(reseau));
+   if (off && list.length) {
+    const g = list.reduce((x, y) => y.g.length > x.g.length ? y : x).g;
+    L.tooltip({ permanent: true, direction: "right", offset: [ 8, 0 ] })
+     .setLatLng(g[g.length >> 1]).setContent("Métro C interrompu · reprise le 31/03").addTo(reseau);
    }
-   if (!group) {
-    drawn.set(canon, group = L.layerGroup());
-    const item = [ canon, raw, group ];
-    if (isHeavy(raw)) queue.unshift(item); else queue.push(item);
-   }
-   reseau.addLayer(group);
-  }
-  while (workers < 4 && queue.length) work();
- }
-
- async function drawNetwork() {
-  const refilter = window.filterLines;
-  let timer = null;
-  window.filterLines = (...args) => {
-   refilter(...args);
-   clearTimeout(timer);
-   timer = setTimeout(syncNetwork, 200);
-  };
-  syncNetwork();
+  }));
   if (C_OFF) {
    const relais = await loadTracesWhenReady("BRMC", 3);
    [ [ "#EEF1F9", 10 ], [ lineColor("BRMC") || "#EC6608", 6 ] ].forEach(([ color, weight ]) =>
