@@ -566,7 +566,14 @@ def download_tmp(url, timeout, tries=3):
     return None
 
 def load_line_family(kind, meta_name, wfs_name, meta_url=None):
-    """Charge une famille (bus, tram, métro) en flux : une seule feature en mémoire à la fois."""
+    """Charge une famille (bus, tram, métro, fluvial) en flux : une seule feature en mémoire à la fois."""
+    def canonical_line(raw):
+        ligne = str(raw or '').strip().upper()
+        if kind == 'fluv':
+            if ligne in ('1', '7601', 'NAVI1', 'NAVI'):
+                return 'NAVI1'
+        return ligne
+
     with measure(f"lines/{kind} (total)"):
         if meta_url:
             meta_url = U(f'lines_{kind}_meta', meta_url)
@@ -589,7 +596,7 @@ def load_line_family(kind, meta_name, wfs_name, meta_url=None):
                     props = f.get('properties') or {}
                     code = props.get('code_trace')
                     m = info.get(code, {})
-                    ligne = props.get('ligne') or m.get('ligne')
+                    ligne = canonical_line(props.get('ligne') or m.get('ligne'))
                     pts = flatten_line(f.get('geometry'))
                     if not ligne or len(pts) < 2:
                         continue
