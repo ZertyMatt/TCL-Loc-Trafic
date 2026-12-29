@@ -12,6 +12,7 @@
 <link rel="preconnect" href="https://unpkg.com" crossorigin>
 <link rel="preconnect" href="https://server.arcgisonline.com" crossorigin>
 <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
+<link rel="stylesheet" href="https://unpkg.com/maplibre-gl@5.6.0/dist/maplibre-gl.css" />
 <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/@tabler/icons-webfont@3.x/dist/tabler-icons.min.css">
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter+Tight:wght@100..900&display=swap">
 <style>
@@ -892,7 +893,7 @@ span.search-stats { padding:0 10px !important; letter-spacing:0; }
 <div class="credits-content">
 <div class="credits-section"><h3><i class="ti ti-bus"></i>TCL Loc Trafic</h3><p>Application de localisation en temps réel des transports en commun lyonnais.</p></div>
 <div class="credits-section"><h3><i class="ti ti-database"></i>Sources de données</h3><p>Données fournies par <a href="https://data.grandlyon.com" target="_blank">data.grandlyon.com</a><br>Viavélo : flux GBFS Ecovélo</p></div>
-<div class="credits-section"><h3><i class="ti ti-map-2"></i>Cartographie</h3><p>© <a href="https://www.openstreetmap.org" target="_blank">OpenStreetMap</a></p></div>
+<div class="credits-section"><h3><i class="ti ti-map-2"></i>Cartographie</h3><p><a href="https://openfreemap.org" target="_blank">OpenFreeMap</a> © OpenMapTiles<br>Données © <a href="https://www.openstreetmap.org" target="_blank">OpenStreetMap</a></p></div>
 <!-- ⚠️ VERSION : à chaque modification de ce fichier, augmenter le numéro de version de +1 (ex. v1.23 → v1.24) sur la ligne juste en dessous. -->
 <div class="credits-section"><h3><i class="ti ti-code"></i>Développement</h3><p>Préversion v1.50 - Juste avant le nouvel an 2027 - 2026</p></div>
 </div>
@@ -920,6 +921,8 @@ Vélos libre service
 </div>
 <div id="line-stops-chip"></div>
 <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+<script src="https://unpkg.com/maplibre-gl@5.6.0/dist/maplibre-gl.js"></script>
+<script src="https://unpkg.com/@maplibre/maplibre-gl-leaflet@0.1.3/leaflet-maplibre-gl.js"></script>
 <script>
 const API_BASE = [ "127.0.0.1", "localhost", "" ].includes(location.hostname) || location.protocol === "file:" ? "http://127.0.0.1:5000" : "https://tcl-loc-trafic.onrender.com";
 
@@ -1517,20 +1520,47 @@ const map = L.map("map", Object.assign({
  addEventListener("pagehide", save);
 })();
 
-L.tileLayer("https://server.arcgisonline.com/ArcGIS/rest/services/Canvas/World_Dark_Gray_Base/MapServer/tile/{z}/{y}/{x}", {
- maxNativeZoom: 16,
- maxZoom: 19,
- updateWhenZooming: false,
- updateWhenIdle: true,
- attribution: "Tiles © Esri — données © OpenStreetMap contributors"
-}).addTo(map);
+// Fond vectoriel OpenFreeMap ; tuiles Esri en secours (mode lite, pas de WebGL, style injoignable)
+function addRasterBase() {
+ L.tileLayer("https://server.arcgisonline.com/ArcGIS/rest/services/Canvas/World_Dark_Gray_Base/MapServer/tile/{z}/{y}/{x}", {
+  maxNativeZoom: 16,
+  maxZoom: 19,
+  updateWhenZooming: false,
+  updateWhenIdle: true,
+  attribution: "Tiles © Esri — données © OpenStreetMap contributors"
+ }).addTo(map);
 
-L.tileLayer("https://server.arcgisonline.com/ArcGIS/rest/services/Canvas/World_Dark_Gray_Reference/MapServer/tile/{z}/{y}/{x}", {
- maxNativeZoom: 16,
- maxZoom: 19,
- updateWhenZooming: false,
- updateWhenIdle: true
-}).addTo(map);
+ L.tileLayer("https://server.arcgisonline.com/ArcGIS/rest/services/Canvas/World_Dark_Gray_Reference/MapServer/tile/{z}/{y}/{x}", {
+  maxNativeZoom: 16,
+  maxZoom: 19,
+  updateWhenZooming: false,
+  updateWhenIdle: true
+ }).addTo(map);
+}
+
+map.setMaxZoom(19);
+(() => {
+ if (LITE || !window.maplibregl || !L.maplibreGL) return addRasterBase();
+ let gl;
+ try {
+  gl = L.maplibreGL({
+   style: "https://tiles.openfreemap.org/styles/dark",
+   attribution: "OpenFreeMap © OpenMapTiles — données © OpenStreetMap"
+  }).addTo(map);
+ } catch (e) {
+  console.warn("Fond vectoriel indisponible :", e);
+  if (gl && map.hasLayer(gl)) map.removeLayer(gl);
+  return addRasterBase();
+ }
+ const m = gl.getMaplibreMap();
+ let ok = false;
+ m.once("styledata", () => ok = true);
+ setTimeout(() => {
+  if (ok) return;
+  map.removeLayer(gl);
+  addRasterBase();
+ }, 8000);
+})();
 
 let busLayer = L.layerGroup().addTo(map);
 
@@ -4758,11 +4788,13 @@ Lycée Louis Armand – Gleizé|46.00103926|4.705033703|10`.split("\n").map((row
 })();
 </script>
 <style>
-.near-actions { display:flex; gap:8px; padding:12px 14px 4px; flex-shrink:0; }
+.near-actions { display:flex; gap:10px; padding:14px 16px 6px; flex-shrink:0; }
 .near-actions button { flex:1; padding:9px; border:1px solid var(--glass-border-strong); border-radius:10px; background:var(--glass-bg-light); color:var(--text-primary); font-family:inherit; font-size:12px; font-weight:600; cursor:pointer; }
 .near-actions button.on { background:#EEF1F9; color:#0A111F; }
 .near-status { padding:4px 16px 6px; font-size:12px; color:var(--text-secondary); flex-shrink:0; }
-#near-list { padding:4px 14px 14px; }
+#info-panel #near-list { padding:4px 16px 24px; overflow-x:hidden; }
+#near-list > * { flex-shrink:0; }
+.near-h:first-child { margin-top:8px; }
 .near-h { font-size:15px; font-weight:800; margin:18px 0 10px; color:var(--text-primary); }
 /* zone de survol fixe, seul l'enfant se soulève */
 .near-hit { margin-bottom:10px; cursor:pointer; }
