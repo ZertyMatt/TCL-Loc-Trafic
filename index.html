@@ -894,7 +894,7 @@ span.search-stats { padding:0 10px !important; letter-spacing:0; }
 <div class="credits-section"><h3><i class="ti ti-database"></i>Sources de données</h3><p>Données fournies par <a href="https://data.grandlyon.com" target="_blank">data.grandlyon.com</a><br>Viavélo : flux GBFS Ecovélo</p></div>
 <div class="credits-section"><h3><i class="ti ti-map-2"></i>Cartographie</h3><p>© <a href="https://www.openstreetmap.org" target="_blank">OpenStreetMap</a></p></div>
 <!-- ⚠️ VERSION : à chaque modification de ce fichier, augmenter le numéro de version de +1 (ex. v1.23 → v1.24) sur la ligne juste en dessous. -->
-<div class="credits-section"><h3><i class="ti ti-code"></i>Développement</h3><p>Préversion v1.49 - Calendrier de l'Avent 2026</p></div>
+<div class="credits-section"><h3><i class="ti ti-code"></i>Développement</h3><p>Préversion v1.50 - Juste avant le nouvel an 2027 - 2026</p></div>
 </div>
 </div>
 <div id="near-pane" class="tab-pane">
@@ -4763,13 +4763,27 @@ Lycée Louis Armand – Gleizé|46.00103926|4.705033703|10`.split("\n").map((row
 .near-actions button.on { background:#EEF1F9; color:#0A111F; }
 .near-status { padding:4px 16px 6px; font-size:12px; color:var(--text-secondary); flex-shrink:0; }
 #near-list { padding:4px 14px 14px; }
-.near-h { font-size:13px; font-weight:700; margin:14px 0 8px; color:var(--text-primary); }
+.near-h { font-size:15px; font-weight:800; margin:18px 0 10px; color:var(--text-primary); }
 /* zone de survol fixe, seul l'enfant se soulève */
-.near-hit { margin-bottom:8px; cursor:pointer; }
-.near-card { pointer-events:none; display:flex; flex-direction:column; gap:8px; padding:12px; border-radius:16px; background:#17233A; color:var(--text-primary); font-size:12px; transition:transform .18s ease; }
+.near-hit { margin-bottom:10px; cursor:pointer; }
+.near-card { pointer-events:none; border-radius:18px; overflow:hidden; background:#17233A; color:var(--text-primary); transition:transform .18s ease; }
 .near-hit:hover .near-card, .near-hit:focus-visible .near-card { transform:translateY(-6px) scale(1.04); }
-.near-top { display:flex; justify-content:space-between; gap:8px; font-size:13px; }
-.near-top span { color:var(--text-secondary); flex-shrink:0; }
+.near-top { display:flex; align-items:center; gap:10px; padding:10px 12px; background:#213252; }
+.near-ico { width:32px; height:32px; border-radius:10px; display:flex; align-items:center; justify-content:center; flex-shrink:0; font-size:18px; font-weight:800; background:#EEF1F9; color:#0A111F; }
+.near-top b { flex:1; min-width:0; font-size:14px; line-height:1.25; }
+.near-dist { flex-shrink:0; font-size:12px; color:var(--text-secondary); }
+.near-body { padding:4px 12px; }
+.near-row { display:grid; grid-template-columns:auto 1fr auto; align-items:center; gap:10px; padding:8px 0; border-top:1px solid var(--glass-border-strong); font-size:12px; }
+.near-row:first-child { border-top:0; }
+.near-dest { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.near-time { text-align:right; font-weight:700; font-size:13px; }
+.near-time small { display:block; font-weight:500; font-size:10px; color:var(--text-secondary); }
+.near-time.live small { color:#9DB689; }
+.near-nums { display:flex; gap:20px; padding:8px 0; font-size:12px; color:var(--text-secondary); }
+.near-nums b { font-size:18px; margin-right:5px; color:var(--text-primary); }
+.near-none { padding:14px; border:1px dashed var(--glass-border-strong); border-radius:18px; font-size:12px; color:var(--text-secondary); text-align:center; }
+/* onglet Lignes : filtres sur plusieurs rangées au lieu d'être coupés */
+#info-panel #lines-pane .filter-bar { flex-wrap:wrap; overflow:visible; gap:8px; }
 @media (prefers-reduced-motion:reduce) { .near-card { transition:none; } }
 </style>
 <script>
@@ -4851,7 +4865,7 @@ Lycée Louis Armand – Gleizé|46.00103926|4.705033703|10`.split("\n").map((row
    const lat = parseFloat(s.lat), lon = parseFloat(s.lon);
    if (isNaN(lat) || isNaN(lon)) return;
    const d = dist(lat, lon);
-   if (d > 700) return;
+   if (d > 500) return;
    const k = normStopName(s.nom);
    const g = groups.get(k) || { nom: s.nom, d: d, lat: lat, lon: lon, ids: [] };
    if (d < g.d) Object.assign(g, { d: d, lat: lat, lon: lon });
@@ -4866,17 +4880,19 @@ Lycée Louis Armand – Gleizé|46.00103926|4.705033703|10`.split("\n").map((row
    .then(r => r.ok ? r.json() : null).catch(() => null)));
   if (res.every(r => !r)) return '<div class="bp-row">Passages indisponibles</div>';
   const seen = new Set;
-  return stopTheoryRowsHtml(res.flatMap(r => r && r.values || []).sort((a, b) => a.m - b.m).filter(v => {
+  const vals = res.flatMap(r => r && r.values || []).sort((a, b) => a.m - b.m).filter(v => {
    const k = v.l + "|" + v.h;
    return !seen.has(k) && seen.add(k);
-  }).slice(0, 5));
+  }).slice(0, 5);
+  if (!vals.length) return '<div class="near-nums">Aucun passage prévu</div>';
+  return vals.map(v => `<div class="near-row">${lineBadge(canonLine(v.l), "20px")}<span class="near-dest">${covoitEsc(v.h)}</span><span class="near-time${v.e ? " live" : ""}">${v.m <= 0 ? "maintenant" : v.m < 60 ? v.m + " min" : v.t}<small>${v.e ? "● temps réel" : "théorique"}</small></span></div>`).join("");
  }
 
- function card(box, title, d, body, ll, popup) {
+ function card(box, ico, title, d, body, ll, popup) {
   const el = document.createElement("div");
   el.className = "near-hit";
   el.tabIndex = 0;
-  el.innerHTML = `<div class="near-card"><div class="near-top"><b>${covoitEsc(title)}</b><span>${fmt(d)}</span></div>${body}</div>`;
+  el.innerHTML = `<div class="near-card"><div class="near-top"><span class="near-ico">${ico}</span><b>${covoitEsc(title)}</b><span class="near-dist">${fmt(d)}</span></div><div class="near-body">${body}</div></div>`;
   el.onclick = () => {
    goTo(ll, 17);
    if (popup) map.once("moveend", () => L.popup({ maxWidth: 270, className: "tcl-popup" }).setLatLng(ll).setContent(popup()).openOn(map));
@@ -4896,24 +4912,26 @@ Lycée Louis Armand – Gleizé|46.00103926|4.705033703|10`.split("\n").map((row
   if (my !== seq) return;
   const box = document.createDocumentFragment(), wrap = document.createElement("div");
   head(wrap, "Prochains départs");
-  stops.forEach((s, i) => card(wrap, s.nom, s.d, html[i], [ s.lat, s.lon ]));
-  if (!stops.length) wrap.insertAdjacentHTML("beforeend", '<div class="bp-row">Aucun arrêt à moins de 700 m</div>');
+  const none = t => wrap.insertAdjacentHTML("beforeend", `<div class="near-none">${t}</div>`);
+  const icon = n => `<i class="ti ti-${n}"></i>`;
+  stops.forEach((s, i) => card(wrap, icon("bus-stop"), s.nom, s.d, html[i], [ s.lat, s.lon ]));
+  if (!stops.length) none(allStops.length ? "Il n’y a aucun arrêt à moins de 500 m." : "Chargement des arrêts…");
 
-  const velos = velovNearStop(pos.lat, pos.lon, 3, 700);
-  head(wrap, "Vélos libre service");
+  const velos = velovNearStop(pos.lat, pos.lon, 3, 500);
+  head(wrap, "Stations de vélos");
   velos.forEach(({ v: v }) => {
    const la = parseFloat(v.lat), lo = parseFloat(v.lng);
-   card(wrap, v.name || "Station", dist(la, lo), `<div>${v.available_bikes || 0} vélos, ${v.available_bike_stands || 0} places libres</div>`, [ la, lo ], () => velovPopupHtml(v));
+   card(wrap, icon("bike"), v.name || "Station", dist(la, lo), `<div class="near-nums"><span><b>${v.available_bikes || 0}</b>vélos</span><span><b>${v.available_bike_stands || 0}</b>places</span></div>`, [ la, lo ], () => velovPopupHtml(v));
   });
-  if (!velos.length) wrap.insertAdjacentHTML("beforeend", '<div class="bp-row">Aucune station à moins de 700 m</div>');
+  if (!velos.length) none(allVelovStations.length ? "Il n’y a aucune station de vélos à moins de 500 m." : "Chargement des stations…");
 
-  const parks = parkingsData.map(p => ({ p: p, d: dist(p.lat, p.lon) })).filter(x => x.d < 3000).sort((a, b) => a.d - b.d).slice(0, 3);
+  const parks = parkingsData.map(p => ({ p: p, d: dist(p.lat, p.lon) })).filter(x => x.d <= 500).sort((a, b) => a.d - b.d).slice(0, 3);
   head(wrap, "Parcs relais");
   parks.forEach(({ p: p, d: d }) => {
-   const tr = parkingTrOf(p), libres = tr && tr.libres != null ? tr.libres + " places libres" : "Disponibilité inconnue";
-   card(wrap, p.nom, d, `<div>${libres}</div>`, [ p.lat, p.lon ], () => parkingPopupHtml(p));
+   const tr = parkingTrOf(p), body = tr && tr.libres != null ? `<span><b>${tr.libres}</b>places libres</span>` : "Disponibilité inconnue";
+   card(wrap, "P", p.nom, d, `<div class="near-nums">${body}</div>`, [ p.lat, p.lon ], () => parkingPopupHtml(p));
   });
-  if (!parks.length) wrap.insertAdjacentHTML("beforeend", '<div class="bp-row">Aucun parc relais à moins de 3 km</div>');
+  if (!parks.length) none(parkingsData.length ? "Il n’y a aucun parc relais à moins de 500 m." : "Chargement des parcs relais…");
   const list = $("near-list"), top = list.scrollTop;
   list.replaceChildren(...wrap.childNodes);
   list.scrollTop = top;
