@@ -14,7 +14,7 @@
 <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
 <link rel="stylesheet" href="https://unpkg.com/maplibre-gl@5.6.0/dist/maplibre-gl.css" />
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@100..900&display=swap">
-<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Material+Symbols+Rounded:opsz,wght,FILL,GRAD@40,500,0,0&icon_names=ac_unit,accessible_forward,add_location_alt,airport_shuttle,badge,bar_chart,bedtime,block,bolt,build,calendar_today,cancel,check_circle,chevron_right,close,code,credit_card,database,departure_board,directions_bike,directions_boat,directions_bus,directions_car,domain,eco,elevator,escalator,funicular,info,keyboard_arrow_down,list,local_fire_department,local_gas_station,local_parking,location_city,location_on,map,mode_cool_off,my_location,not_accessible,progress_activity,refresh,schedule,search,signpost,subway,tag,train,tram,warning&display=block">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Material+Symbols+Rounded:opsz,wght,FILL,GRAD@40,500,0,0&icon_names=ac_unit,accessible_forward,add_location_alt,airport_shuttle,badge,bar_chart,bedtime,block,bolt,build,bus_map_pin,calendar_today,cancel,check_circle,chevron_right,close,code,credit_card,database,directions_bike,directions_boat,directions_bus,directions_car,domain,eco,elevator,escalator,funicular,info,keyboard_arrow_down,list,local_fire_department,local_gas_station,local_parking,location_city,location_on,map,mode_cool_off,my_location,not_accessible,progress_activity,refresh,schedule,search,signpost,subway,tag,train,tram,warning&display=block">
 <style>
 * { margin: 0; padding: 0; box-sizing: border-box; }
 body, html {
@@ -813,7 +813,7 @@ button, input, select, textarea, .leaflet-container { font-family:'Inter', sans-
 .ms-code::before { content:"code"; }
 .ms-credit_card::before { content:"credit_card"; }
 .ms-database::before { content:"database"; }
-.ms-departure_board::before { content:"departure_board"; }
+.ms-bus_map_pin::before { content:"bus_map_pin"; }
 .ms-directions_bike::before { content:"directions_bike"; }
 .ms-directions_boat::before { content:"directions_boat"; }
 .ms-directions_bus::before { content:"directions_bus"; }
@@ -846,7 +846,10 @@ button, input, select, textarea, .leaflet-container { font-family:'Inter', sans-
 .ms-tram::before { content:"tram"; }
 .ms-warning::before { content:"warning"; }
 .ico-eq { font-size:22px; }
-.line-id { display:inline-flex; align-items:center; gap:4px; white-space:nowrap; }
+.line-id { display:inline-flex; flex-wrap:wrap; align-items:center; gap:4px; max-width:100%; vertical-align:middle; }
+.line-id svg { margin:0 !important; }
+.line-items { display:grid; grid-template-columns:repeat(auto-fill, minmax(104px, 1fr)); }
+.line-items > .line-item { display:flex; justify-content:center; align-items:center; padding-left:4px; padding-right:4px; }
 .line-id img.pic { margin:0; }
 .ms-add_location_alt::before { content:"add_location_alt"; }
 img.pic { width:auto; display:inline-block; vertical-align:middle; margin:0 2px; }
@@ -911,7 +914,7 @@ img.pic { width:auto; display:inline-block; vertical-align:middle; margin:0 2px;
 <button class="header-tab active" data-tab="traffic" title="Infos trafic" aria-label="Infos trafic"><i class="ms ms-warning"></i><span class="tab-label">Infos trafic</span></button>
 <button class="header-tab" data-tab="accessibility" title="Accessibilité" aria-label="Accessibilité"><i class="ms ms-accessible_forward"></i><span class="tab-label">Accessibilité</span></button>
 <button class="header-tab" data-tab="near" title="Autour de moi" aria-label="Autour de moi"><i class="ms ms-my_location"></i><span class="tab-label">Autour</span></button>
-<button class="header-tab" data-tab="stops" title="Arrêts" aria-label="Arrêts"><i class="ms ms-departure_board"></i><span class="tab-label">Arrêts</span></button>
+<button class="header-tab" data-tab="stops" title="Arrêts" aria-label="Arrêts"><i class="ms ms-bus_map_pin"></i><span class="tab-label">Arrêts</span></button>
 <button class="header-tab" data-tab="lines" title="Lignes" aria-label="Lignes"><i class="ms ms-list"></i><span class="tab-label">Lignes</span></button>
 <button class="header-tab" data-tab="velov" title="Vélos libre service" aria-label="Vélos libre service"><i class="ms ms-directions_bike"></i><span class="tab-label">Vélos</span></button>
 <button class="header-tab" data-tab="credits" title="Crédits" aria-label="Crédits"><i class="ms ms-info"></i><span class="tab-label">Crédits</span></button>
@@ -955,7 +958,7 @@ img.pic { width:auto; display:inline-block; vertical-align:middle; margin:0 2px;
 <div class="credits-section"><h3><i class="ms ms-database"></i>Sources de données</h3><p>Données fournies par <a href="https://data.grandlyon.com" target="_blank">data.grandlyon.com</a><br>Viavélo : flux GBFS Ecovélo</p></div>
 <div class="credits-section"><h3><i class="ms ms-map"></i>Cartographie</h3><p><a href="https://openfreemap.org" target="_blank">OpenFreeMap</a> © OpenMapTiles<br>Données © <a href="https://www.openstreetmap.org" target="_blank">OpenStreetMap</a></p></div>
 <!-- ⚠️ VERSION : à chaque modification de ce fichier, augmenter le numéro de version de +1 (ex. v1.23 → v1.24) sur la ligne juste en dessous. -->
-<div class="credits-section"><h3><i class="ms ms-code"></i>Développement</h3><p>Préversion v1.66 - Pictos compressés - 2027</p></div>
+<div class="credits-section"><h3><i class="ms ms-code"></i>Développement</h3><p>Préversion v1.67 - Préfixes regroupés - 2027</p></div>
 </div>
 </div>
 <div id="near-pane" class="tab-pane">
@@ -1528,15 +1531,36 @@ const imgCache = new Map;
   const [, mode, ico] = MODES.find(m => m[0].test(clean(line))) || MODES[MODES.length - 1];
   return pic("mode_" + mode, typeof height === "number" ? height + "px" : height, mode, `<i class="ms ms-${ico}"></i>`);
  };
- // Toutes les lignes : picto mode_*.svg + indice du zip ; si l'indice manque, le badge dessiné remplace l'ensemble
- window.lineBadge = (name, height = "20px") => {
-  const n = clean(name), br = BR_RE.exec(n), file = br ? clean(brRef(br[1])) : n;
-  if (n === "BR" || n === "RELAIS") return drawnBadge(name, n, height);
-  return `<span class="line-id">${modePic(n, height)}<img class="pic" src="${API_BASE}/picto/${encodeURIComponent(file + "_ligne")}.svg" alt="${n}" style="height:${height}" data-line="${encodeURIComponent(name)}" data-h="${height}" onerror="lineFail(this)"></span>`;
+ // Préfixe d'une ligne : le cartouche BUS de la page pour les lignes BUS, sinon le picto mode_*.svg du zip
+ const usesBusTab = n => { const p = CARS_RE.test(n) ? "CARS" : parseToken(n)[0]; return (p === "BUS" && !/^JD/.test(n)) || p === "PL" || p === "CARS"; };
+ const busTab = height => `<svg viewBox="0 0 35 28" aria-label="Bus" style="height:${height};width:auto;display:block">${TAB}${P_BUS.split("|").map(d => `<path fill="#fff" d="${d}"/>`).join("")}</svg>`;
+ const prefixKey = n => usesBusTab(n) ? "BUS" : (MODES.find(m => m[0].test(n)) || MODES[MODES.length - 1])[1];
+ const lineIndex = (name, height) => `<img class="pic" src="${API_BASE}/picto/${encodeURIComponent(clean(name) + "_ligne")}.svg" alt="${clean(name)}" style="height:${height}" data-line="${encodeURIComponent(name)}" data-h="${height}" onerror="lineFail(this)">`;
+ // Liste de lignes : un seul préfixe pour toutes celles qui partagent le même
+ window.lineList = (names, height = "20px") => {
+  const groups = new Map;
+  for (const name of names) {
+   const n = clean(name), alone = BR_RE.test(n) || n === "BR" || n === "RELAIS" || n === "TS";
+   const key = alone ? "#" + n : prefixKey(n);
+   groups.has(key) || groups.set(key, []);
+   groups.get(key).push(name);
+  }
+  return [ ...groups ].map(([key, list]) => {
+   const first = clean(list[0]), br = BR_RE.exec(first);
+   if (first === "BR" || first === "RELAIS") return drawnBadge(list[0], first, height);
+   const prefix = key === "BUS" ? busTab(height) : modePic(first, height);
+   const indexes = br ? lineIndex(brRef(br[1]), height) : list.map(l => lineIndex(l, height)).join("");
+   return `<span class="line-id" data-count="${list.length}"${br ? ` data-relay="${encodeURIComponent(list[0])}"` : ""}>${prefix}${indexes}</span>`;
+  }).join("");
  };
+ window.lineBadge = (name, height = "20px") => lineList([ name ], height);
+ // Indice absent du zip : badge dessiné, entier s'il est seul, sans son cartouche dans un groupe
  window.lineFail = img => {
-  const name = decodeURIComponent(img.dataset.line);
-  (img.closest(".line-id") || img).replaceWith(document.createRange().createContextualFragment(drawnBadge(name, clean(name), img.dataset.h)));
+  const box = img.closest(".line-id"), name = decodeURIComponent(box?.dataset.relay || img.dataset.line), n = clean(name);
+  const alone = box && box.dataset.count === "1";
+  let html = drawnBadge(name, n, img.dataset.h);
+  if (!alone) html = html.replace(/viewBox="0 0 ([\d.]+) 28"/, (m, w) => `viewBox="39.333 0 ${(w - 39.333).toFixed(3)} 28"`);
+  (alone ? box : img).replaceWith(document.createRange().createContextualFragment(html));
  };
 })();
 
@@ -2207,7 +2231,7 @@ function extractLines(desserte) {
 
 function renderLineSvgs(lines) {
  if (!lines?.length) return '<span style="color:var(--text-muted);">Aucune ligne</span>';
- return lines.map(line => lineImgHtml(getNewLineNumber(line), "20px")).join("");
+ return lineList(lines.map(getNewLineNumber), "20px");
 }
 
 const sNorm = t => String(t == null ? "" : t).normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase().replace(/œ/g, "oe").replace(/æ/g, "ae").replace(/[^a-z0-9]+/g, " ").trim();
@@ -2351,7 +2375,7 @@ function renderStopList(searchTerm = "") {
   const lines = linesOf(stop);
   const type = getStopType(stop);
   const icon = type === "tram" || type === "metro" ? '<i class="ms ms-train"></i>' : '<i class="ms ms-directions_bus"></i>';
-  return `<div class="info-item" data-lat="${stop.lat}" data-lon="${stop.lon}" data-id="${stop.id}" data-nom="${stop.nom || ""}" data-color="${stopColorOf(stop)}">\n                    <div class="info-summary" onclick="selectStopOnMap(this)">\n                        <div class="info-line-badge" style="font-size:18px;">${icon}</div>\n                        <div class="info-summary-text">\n                            <div class="info-titre">${highlightText(stop.nom || "Arrêt", searchTerm)}${stop.pmr ? '<span class="stop-pmr-badge"><i class="ms ms-accessible_forward"></i>PMR</span>' : ""}</div>\n                            <div class="stop-commune">${highlightText(stop.commune || "", searchTerm)} • Zone ${stop.zone || "N/A"}</div>\n                            <div class="stop-lines">${renderLineSvgs(lines)}</div>\n                        </div>\n                        <span class="info-chevron" onclick="event.stopPropagation();toggleInfoItem(this)"><i class="ms ms-keyboard_arrow_down"></i></span>\n                    </div>\n                    <div class="info-detail">\n                        <strong><i class="ms ms-location_on"></i>Adresse:</strong> ${stop.adresse || "Non renseignée"}<br>\n                        <strong><i class="ms ms-departure_board"></i>Lignes:</strong> ${stop.desserte || "Aucune"}<br>\n                        <strong><i class="ms ms-accessible_forward"></i>PMR:</strong> ${stop.pmr ? '<span class="ok"><i class="ms ms-check_circle"></i>Accessible</span>' : '<span class="ko"><i class="ms ms-cancel"></i>Non accessible</span>'}<br>\n                        <strong><i class="ms ms-location_city"></i>Commune:</strong> ${stop.commune || ""}<br>\n                        <strong><i class="ms ms-tag"></i>Zone:</strong> ${stop.zone || "N/A"}\n                    </div>\n                </div>`;
+  return `<div class="info-item" data-lat="${stop.lat}" data-lon="${stop.lon}" data-id="${stop.id}" data-nom="${stop.nom || ""}" data-color="${stopColorOf(stop)}">\n                    <div class="info-summary" onclick="selectStopOnMap(this)">\n                        <div class="info-line-badge" style="font-size:18px;">${icon}</div>\n                        <div class="info-summary-text">\n                            <div class="info-titre">${highlightText(stop.nom || "Arrêt", searchTerm)}${stop.pmr ? '<span class="stop-pmr-badge"><i class="ms ms-accessible_forward"></i>PMR</span>' : ""}</div>\n                            <div class="stop-commune">${highlightText(stop.commune || "", searchTerm)} • Zone ${stop.zone || "N/A"}</div>\n                            <div class="stop-lines">${renderLineSvgs(lines)}</div>\n                        </div>\n                        <span class="info-chevron" onclick="event.stopPropagation();toggleInfoItem(this)"><i class="ms ms-keyboard_arrow_down"></i></span>\n                    </div>\n                    <div class="info-detail">\n                        <strong><i class="ms ms-location_on"></i>Adresse:</strong> ${stop.adresse || "Non renseignée"}<br>\n                        <strong><i class="ms ms-bus_map_pin"></i>Lignes:</strong> ${stop.desserte || "Aucune"}<br>\n                        <strong><i class="ms ms-accessible_forward"></i>PMR:</strong> ${stop.pmr ? '<span class="ok"><i class="ms ms-check_circle"></i>Accessible</span>' : '<span class="ko"><i class="ms ms-cancel"></i>Non accessible</span>'}<br>\n                        <strong><i class="ms ms-location_city"></i>Commune:</strong> ${stop.commune || ""}<br>\n                        <strong><i class="ms ms-tag"></i>Zone:</strong> ${stop.zone || "N/A"}\n                    </div>\n                </div>`;
  }).join("");
  document.getElementById("stops-list").innerHTML = html + (stops.length > shown.length ? `<div class="info-empty"><button onclick="showMoreStops()" style="padding:8px 14px;border-radius:8px;border:1px solid var(--glass-border-strong);background:var(--glass-bg-light);color:var(--text-primary);cursor:pointer;">Afficher plus (${stops.length - shown.length} restants)</button></div>` : "");
 }
@@ -2457,7 +2481,7 @@ function stopVelovHtml(lat, lon) {
 function stopPopupHtml(nom, id, color, lat, lon, line, marker) {
  color = color || STOP_COLOR;
  if (id) setTimeout(() => fillStopTheory(id, line, marker), 80);
- return `<div class="bp bp-s" style="--bp-c:${color};width:250px;">\n                <div class="bp-head"><div class="bp-tile"><i class="ms ms-departure_board"></i></div><div><div class="bp-kind">Arrêt TCL${id ? " · n° " + covoitEsc(id) : ""}</div><div class="bp-title">${covoitEsc(nom || "Arrêt")}</div></div></div>\n                <div class="bp-body bp-col">\n                    <div class="bp-label">Prochains passages</div>\n                    <div class="stop-theory" data-sid="${id}" style="display:flex;flex-direction:column;gap:8px;max-height:200px;overflow-y:auto;"><div class="bp-row">Chargement…</div></div>\n                    ${stopVelovHtml(parseFloat(lat), parseFloat(lon))}\n                </div></div>`;
+ return `<div class="bp bp-s" style="--bp-c:${color};width:250px;">\n                <div class="bp-head"><div class="bp-tile"><i class="ms ms-bus_map_pin"></i></div><div><div class="bp-kind">Arrêt TCL${id ? " · n° " + covoitEsc(id) : ""}</div><div class="bp-title">${covoitEsc(nom || "Arrêt")}</div></div></div>\n                <div class="bp-body bp-col">\n                    <div class="bp-label">Prochains passages</div>\n                    <div class="stop-theory" data-sid="${id}" style="display:flex;flex-direction:column;gap:8px;max-height:200px;overflow-y:auto;"><div class="bp-row">Chargement…</div></div>\n                    ${stopVelovHtml(parseFloat(lat), parseFloat(lon))}\n                </div></div>`;
 }
 
 window.selectStopOnMap = function(element) {
@@ -3993,7 +4017,7 @@ const prVeloIcon = shifted => L.divIcon({
  popupAnchor: shifted ? [ 27, 6 ] : [ 0, 0 ]
 });
 
-const prBadges = list => [ ...list ].sort(sortLines).map(l => lineBadge(l, "20px")).join("");
+const prBadges = list => lineList([ ...list ].sort(sortLines), "20px");
 
 const prPassCache = new Map;
 function prPassHtml(lat, lon, res) {
@@ -4460,7 +4484,7 @@ async function updateTraffic() {
    const fg = isPerturb ? "#FD7573" : isTravaux ? "#FFBA7F" : "#10B3C5";
    const icon = isPerturb ? '<i class="ms ms-warning"></i>' : isTravaux ? '<i class="ms ms-build"></i>' : '<i class="ms ms-info"></i>';
    const uniqueLines = [ ...new Set([ ...a.lines ].map(l => l.trim()).filter(Boolean)) ];
-   const linesHtml = uniqueLines.map(line => lineImgHtml(line, "28px")).join("");
+   const linesHtml = lineList(uniqueLines, "28px");
    return `<div class="info-item${popup ? " traffic-popup expanded" : ""}">\n                        <div class="info-summary"${popup ? "" : ' onclick="toggleInfoItem(this)"'}>\n                            <div class="info-line-badge" style="background:${bg};border:1px solid ${bdr};font-size:18px;color:${fg};">${icon}</div>\n                            <div class="info-summary-text">\n                                <div class="info-titre">${a.titre || "Info trafic"}</div>\n                                ${linesHtml ? `<div class="stop-lines" style="margin-top:6px;">${linesHtml}</div>` : ""}\n                                <div class="info-type" style="margin-top:5px;">${a.mode || "TCL"} • ${a.type || "Information"}</div>\n                            </div>\n                            ${popup ? "" : '<span class="info-chevron"><i class="ms ms-keyboard_arrow_down"></i></span>'}\n                        </div>\n                        <div class="info-detail">${a.message || "Aucun détail"}</div>\n                        ${popup ? '<button class="traffic-popup-close" type="button" aria-label="Fermer" onclick="closeTrafficPopup(this)"><i class="ms ms-close"></i></button>' : ""}\n                    </div>`;
   };
   list.innerHTML = items.map(a => trafficItemHtml(a, false)).join("");
@@ -4513,7 +4537,7 @@ function renderAccessibility() {
   const icon = isAsc ? ICO_ELEVATOR : isEsc ? ICO_ESCALATOR : '<i class="ms ms-accessible_forward"></i>';
   const debut = a.debut_indispo ? new Date(a.debut_indispo).toLocaleDateString("fr-FR") : "";
   const fin = a.fin_indispo ? new Date(a.fin_indispo).toLocaleDateString("fr-FR") : "";
-  const linesHtml = accessLinesOf(a).map(l => lineImgHtml(getNewLineNumber(l), "26px")).join("");
+  const linesHtml = lineList(accessLinesOf(a).map(l => getNewLineNumber(l)), "26px");
   return `<div class="info-item">\n                    <div class="info-summary" onclick="toggleInfoItem(this)">\n                        <div class="info-line-badge" style="background:${bg};border:1px solid ${bdr};font-size:18px;color:${fg};">${icon}</div>\n                        <div class="info-summary-text">\n                            <div class="info-titre">${a.type_equipement || "Équipement"} - ${a.nom_station || ""}</div>\n                            ${linesHtml ? `<div class="stop-lines" style="margin-top:6px;">${linesHtml}</div>` : ""}\n                            <div class="info-type" style="margin-top:5px;">${a.cause || ""}</div>\n                        </div>\n                        <span class="info-chevron"><i class="ms ms-keyboard_arrow_down"></i></span>\n                    </div>\n                    <div class="info-detail">${a.equipement || ""}<br><i class="ms ms-calendar_today"></i> ${debut} → ${fin}</div>\n                </div>`;
  }).join("");
 }
@@ -4752,7 +4776,7 @@ setTimeout(() => map.invalidateSize(), 200);
   const color = lineColor(lines[0] || "") || STOP_COLOR;
   const one = st.stops.length === 1 ? st.stops[0] : null;
   return L.circleMarker([ st.lat, st.lon ], Object.assign(stopCircleStyle(color, false), { bubblingMouseEvents: false }))
-   .bindTooltip(`<span class="tt-nom" style="--tt-c:${color}">${covoitEsc(st.nom)}</span><span class="tt-lignes">${lines.slice(0, 6).map(l => lineImgHtml(l, "16px")).join("")}</span>`, { direction: "top", offset: [ 0, -8 ], className: "tt-stop" })
+   .bindTooltip(`<span class="tt-nom" style="--tt-c:${color}">${covoitEsc(st.nom)}</span><span class="tt-lignes">${lineList(lines.slice(0, 6), "16px")}</span>`, { direction: "top", offset: [ 0, -8 ], className: "tt-stop" })
    .bindPopup(() => one ? stopPopupHtml(one.nom, one.id, color, st.lat, st.lon) : stationPopupHtml(st, color),
     { maxWidth: 270, className: "tcl-popup" });
  }
@@ -4761,7 +4785,7 @@ setTimeout(() => map.invalidateSize(), 200);
   const key = st.stops.map(x => x.id).join("-");
   setTimeout(() => fillStation(st, key), 80);
   return `<div class="bp bp-s" style="--bp-c:${color};width:250px;">
-   <div class="bp-head"><div class="bp-tile"><i class="ms ms-departure_board"></i></div><div><div class="bp-kind">Arrêt TCL</div><div class="bp-title">${covoitEsc(st.nom)}</div></div></div>
+   <div class="bp-head"><div class="bp-tile"><i class="ms ms-bus_map_pin"></i></div><div><div class="bp-kind">Arrêt TCL</div><div class="bp-title">${covoitEsc(st.nom)}</div></div></div>
    <div class="bp-body bp-col"><div class="bp-label">Prochains passages</div>
     <div class="station-pass" data-k="${key}" style="display:flex;flex-direction:column;gap:8px;max-height:200px;overflow-y:auto;">${st.html || '<div class="bp-row">Chargement…</div>'}</div>
     ${stopVelovHtml(st.lat, st.lon)}
@@ -5032,7 +5056,7 @@ Lycée Louis Armand – Gleizé|46.00103926|4.705033703|10`.split("\n").map((row
   head(wrap, "Prochains départs");
   const none = t => wrap.insertAdjacentHTML("beforeend", `<div class="near-none">${t}</div>`);
   const icon = n => `<i class="ms ms-${n}"></i>`;
-  stops.forEach((s, i) => card(wrap, icon("departure_board"), s.nom, s.d, html[i], [ s.lat, s.lon ]));
+  stops.forEach((s, i) => card(wrap, icon("bus_map_pin"), s.nom, s.d, html[i], [ s.lat, s.lon ]));
   if (!stops.length) none(allStops.length ? "Il n’y a aucun arrêt à moins de 500 m." : "Chargement des arrêts…");
 
   const velos = velovNearStop(pos.lat, pos.lon, 3, 500);
