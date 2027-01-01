@@ -1342,8 +1342,8 @@ def load_pictos():
         r.raise_for_status()
         with zipfile.ZipFile(io.BytesIO(r.content)) as z:
             # clé = nom de fichier en minuscules : C1_Ligne.svg et C1_ligne.svg sont équivalents
-            picto_cache['files'] = {n.rsplit('/', 1)[-1].lower(): z.read(n) for n in z.namelist() if n.lower().endswith('.svg')}
-            print(f"[picto] {len(picto_cache['files'])} SVG chargés, exemples du zip : {z.namelist()[:12]}")
+            picto_cache['files'] = {n.rsplit('/', 1)[-1].lower(): gzip.compress(z.read(n), 9) for n in z.namelist() if n.lower().endswith('.svg')}
+            print(f"[picto] {len(picto_cache['files'])} SVG chargés ({sum(map(len, picto_cache['files'].values())) // 1024} Ko compressés), exemples du zip : {z.namelist()[:12]}")
     except Exception as e:
         print(f"[picto] échec : {e}")
     finally:
@@ -1358,7 +1358,7 @@ def picto(name):
     data = files.get(name.lower())
     if data is None:
         return '', 404
-    return Response(data, mimetype='image/svg+xml', headers={'Cache-Control': 'public, max-age=86400'})
+    return Response(data, mimetype='image/svg+xml', headers={'Content-Encoding': 'gzip', 'Cache-Control': 'public, max-age=2592000, immutable'})
 
 SITE_FILES = {n: n for n in ('index.html', 'parc.json', 'TCL.ttf', 'manifest.json', 'sw.js', 'icon-192.png', 'icon-512.png', 'icon-maskable-512.png')}
 SITE_FILES[''] = 'index.html'
