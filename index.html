@@ -956,7 +956,7 @@ img.pic { width:auto; display:inline-block; vertical-align:middle; margin:0 2px;
 <div class="credits-section"><h3><i class="ms ms-database"></i>Sources de données</h3><p>Données fournies par <a href="https://data.grandlyon.com" target="_blank">data.grandlyon.com</a><br>Viavélo : flux GBFS Ecovélo</p></div>
 <div class="credits-section"><h3><i class="ms ms-map"></i>Cartographie</h3><p><a href="https://openfreemap.org" target="_blank">OpenFreeMap</a> © OpenMapTiles<br>Données © <a href="https://www.openstreetmap.org" target="_blank">OpenStreetMap</a></p></div>
 <!-- ⚠️ VERSION : à chaque modification de ce fichier, augmenter le numéro de version de +1 (ex. v1.23 → v1.24) sur la ligne juste en dessous. -->
-<div class="credits-section"><h3><i class="ms ms-code"></i>Développement</h3><p>Préversion v1.61 - Badges longs pour les bus - 2027</p></div>
+<div class="credits-section"><h3><i class="ms ms-code"></i>Développement</h3><p>Préversion v1.63 - Petites icônes du site - 2027</p></div>
 </div>
 </div>
 <div id="near-pane" class="tab-pane">
@@ -1487,7 +1487,7 @@ const imgCache = new Map;
   if (/^C\d/.test(L)) return "chrono";
   return "bus";
  };
- const busModeIcon = function() {
+ const siteModeIcon = function() {
   const memo = new Map;
   return function(line, height, color) {
    const key = modeKey(line);
@@ -1501,11 +1501,8 @@ const imgCache = new Map;
    return svg;
   };
  }();
- const TRAMBUS_BADGES = {
-  TB11: '<svg class="" viewBox="0 0 67.333 28" role="img" aria-label="Trambus TB11"><g><g><path fill="rgb(226,0,26)" d="M3.6,0S0,5.4,0,14s3.6,14,3.6,14h31.4V0H3.6Z"/><path d="M19.155,12.499h3.978c2.39,0,3.207,1.225,3.207,2.697,0,1.312-.743,2.041-1.486,2.317,1.02.205,2.011,1.05,2.011,2.711,0,2.085-1.618,3.426-3.848,3.426h-3.862v-11.15h0ZM22.564,17.192c1.078,0,1.982-.467,1.982-1.618,0-.86-.554-1.545-1.851-1.545h-1.633v3.163h1.502ZM22.827,22.132c.992,0,2.084-.466,2.084-1.822,0-1.166-.583-1.735-1.763-1.735h-2.085v3.556h1.764Z" fill="#fff"/><polygon points="12.932 7.788 8.018 7.788 8.018 5.039 21.033 5.039 21.033 7.788 16.119 7.788 16.119 23.649 12.932 23.649 12.932 7.788" fill="#fff"/></g><path fill="rgb(253,195,0)" d="M39.333 0h28v28h-28z"/><path fill="rgb(0,0,0)" d="M41.91 22.45L52.46 22.45L52.46 20.13L49.09 20.13L49.09 5.55L46.61 5.55L41.16 8.54L42.22 10.59L46.13 8.38L46.13 20.13L41.91 20.13ZM54.61 22.45L65.16 22.45L65.16 20.13L61.78 20.13L61.78 5.55L59.31 5.55L53.86 8.54L54.91 10.59L58.82 8.38L58.82 20.13L54.61 20.13Z"/></g></svg>',
-  TB12: '<svg class="" viewBox="0 0 67.333 28" role="img" aria-label="Trambus TB12"><g><g><path fill="rgb(226,0,26)" d="M3.6,0S0,5.4,0,14s3.6,14,3.6,14h31.4V0H3.6Z"/><path d="M19.155,12.499h3.978c2.39,0,3.207,1.225,3.207,2.697,0,1.312-.743,2.041-1.486,2.317,1.02.205,2.011,1.05,2.011,2.711,0,2.085-1.618,3.426-3.848,3.426h-3.862v-11.15h0ZM22.564,17.192c1.078,0,1.982-.467,1.982-1.618,0-.86-.554-1.545-1.851-1.545h-1.633v3.163h1.502ZM22.827,22.132c.992,0,2.084-.466,2.084-1.822,0-1.166-.583-1.735-1.763-1.735h-2.085v3.556h1.764Z" fill="#fff"/><polygon points="12.932 7.788 8.018 7.788 8.018 5.039 21.033 5.039 21.033 7.788 16.119 7.788 16.119 23.649 12.932 23.649 12.932 7.788" fill="#fff"/></g><path fill="rgb(128,104,46)" d="M39.333 0h28v28h-28z"/><path fill="rgb(255,255,255)" d="M41.92 22.64L52.59 22.64L52.59 20.30L49.17 20.30L49.17 5.56L46.67 5.56L41.16 8.57L42.23 10.65L46.18 8.42L46.18 20.30L41.92 20.30ZM54.24 22.64L65.16 22.64L65.16 20.14L57.55 20.14C57.59 19.43 57.73 18.84 59.09 17.82L61.57 15.96C63.75 14.31 64.89 13.00 64.89 10.20C64.89 7.08 62.53 5.36 59.13 5.36C57.61 5.36 55.65 5.90 54.09 6.83L55.07 8.95C55.89 8.51 57.48 7.88 58.91 7.88C60.43 7.88 61.77 8.53 61.77 10.61C61.77 12.10 60.92 13.02 59.44 14.11L57.39 15.65C55.18 17.33 54.24 18.71 54.24 20.45Z"/></g></svg>'
- };
- // Bus : badges longs de la page (ci-dessus). Métro, tram, funiculaire, Navigône : pictogrammes officiels
+
+ // Bus : badges longs de la page (ci-dessus). Métro, tram, trambus, funiculaire, Navigône : pictogrammes officiels
  // Pictogrammes officiels (data.grandlyon), servis par /picto/ ; repli automatique si le fichier manque
  window.pic = (file, height, label, fallback) => `<img class="pic" src="${API_BASE}/picto/${encodeURIComponent(file)}.svg" alt="${label}" style="height:${height}" data-fb="${encodeURIComponent(fallback)}" onerror="this.replaceWith(document.createRange().createContextualFragment(decodeURIComponent(this.dataset.fb)))">`;
  const clean = v => String(v || "").toUpperCase().replace(/[^A-Z0-9]/g, "");
@@ -1517,15 +1514,17 @@ const imgCache = new Map;
   [/^(T\d|RX)/, "tramway", "tram"], [/^(NAVI|7601)/, "navi", "directions_boat"], [/^M?[ABCD]$/, "metro", "subway"],
   [/^F\d/, "funiculaire", "funicular"], [/^C\d/, "chrono", "directions_bus"], [/^S\d/, "navette", "airport_shuttle"], [/./, "bus", "directions_bus"]
  ];
- const isBus = n => !/^(M?[ABCD]|T\d+|RX|TS|F\d+|NAVI\w*|7601)$/.test(n);
+ const isBus = n => !/^(M?[ABCD]|T\d+|RX|TB\d+|TS|F\d+|NAVI\w*|7601)$/.test(n);
  const busBadge = (name, n, height) => {
   const t = CARS_RE.test(n) ? [ "CARS", n ] : parseToken(name), [ p, num ] = t, jd = /^JD/.test(num);
   const c = (jd ? "#17297B" : lineColor(name)) || "#6b7280";
-  const svg = TRAMBUS_BADGES[n] || (/^TADSOIR$/.test(n) ? TAD_SVG : refBadge(p, num, c, ink(c)) || svgBadge(p, [ { n: num, c, k: ink(c) } ], "", p + " " + num));
+  const svg = (/^TADSOIR$/.test(n) ? TAD_SVG : refBadge(p, num, c, ink(c)) || svgBadge(p, [ { n: num, c, k: ink(c) } ], "", p + " " + num));
   return svg.replace('<svg class=""', `<svg style="height:${height};width:auto;display:inline-block;vertical-align:middle;margin:0 2px;"`);
  };
- window.modeIcon = (line, height = 18) => {
-  if (isBus(clean(line))) return busModeIcon(line, height);
+ // Petite icône seule : celle du site, arrondie des deux côtés (le site n'en a pas pour le funiculaire)
+ window.modeIcon = (line, height = 18) => /^F\d/.test(clean(line)) ? modePic(line, height) : siteModeIcon(line, height);
+ // Picto officiel du zip, réservé à l'indice complet
+ const modePic = (line, height) => {
   const [, mode, ico] = MODES.find(m => m[0].test(clean(line))) || MODES[MODES.length - 1];
   return pic("mode_" + mode, typeof height === "number" ? height + "px" : height, mode, `<i class="ms ms-${ico}"></i>`);
  };
@@ -1537,7 +1536,7 @@ const imgCache = new Map;
  window.lineBadge = (name, height = "20px") => {
   const n = clean(name);
   if (isBus(n)) return busBadge(name, n, height);
-  return `<span class="line-id">${modeIcon(n, height)}${lineIndex(n, name, height)}</span>`;
+  return `<span class="line-id">${modePic(n, height)}${lineIndex(n, name, height)}</span>`;
  };
 })();
 
