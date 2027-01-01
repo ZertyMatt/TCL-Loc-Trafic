@@ -945,7 +945,7 @@ img.pic { width:auto; display:inline-block; vertical-align:middle; margin:0 2px;
 <div class="credits-section"><h3><i class="ms ms-database"></i>Sources de données</h3><p>Données fournies par <a href="https://data.grandlyon.com" target="_blank">data.grandlyon.com</a><br>Viavélo : flux GBFS Ecovélo</p></div>
 <div class="credits-section"><h3><i class="ms ms-map"></i>Cartographie</h3><p><a href="https://openfreemap.org" target="_blank">OpenFreeMap</a> © OpenMapTiles<br>Données © <a href="https://www.openstreetmap.org" target="_blank">OpenStreetMap</a></p></div>
 <!-- ⚠️ VERSION : à chaque modification de ce fichier, augmenter le numéro de version de +1 (ex. v1.23 → v1.24) sur la ligne juste en dessous. -->
-<div class="credits-section"><h3><i class="ms ms-code"></i>Développement</h3><p><b>Version v27.1.1.3</b> « Verre » — 1er janvier 2027</p><ul class="changelog"><li>Carte sans points d’intérêt, bandeaux translucides, barre de défilement neutre</li><li>Marqueurs de bus et en-têtes de pop-up en verre dépoli</li><li>Passages plus larges, aperçus des parcs relais et stations</li><li>Nouvelle barre de défilement, titres opaques</li><li>Nouveau logo TCL Loc Trafic</li><li>Interface en verre dépoli, thème sombre #13110D et thème clair #F3EEE6</li><li>« Navgône » corrigé en « Navigône »</li><li>Pictogrammes officiels des lignes, un seul préfixe par groupe</li><li>Icônes Google Material Symbols et police Inter</li><li>Aperçus d’arrêts complets, longues listes sur deux rangs</li><li>Nouveaux badges En Covoit’ Lignes</li></ul></div>
+<div class="credits-section"><h3><i class="ms ms-code"></i>Développement</h3><p><b>Version v27.1.1.5</b> « Verre » — 1er janvier 2027</p><ul class="changelog"><li>Bandeaux de nouveau translucides, marqueurs de bus d’origine</li><li>Arrêts : les 5 prochains passages</li><li>Carte sans points d’intérêt, bandeaux translucides, barre de défilement neutre</li><li>Marqueurs de bus et en-têtes de pop-up en verre dépoli</li><li>Passages plus larges, aperçus des parcs relais et stations</li><li>Nouvelle barre de défilement, titres opaques</li><li>Nouveau logo TCL Loc Trafic</li><li>Interface en verre dépoli, thème sombre #13110D et thème clair #F3EEE6</li><li>« Navgône » corrigé en « Navigône »</li><li>Pictogrammes officiels des lignes, un seul préfixe par groupe</li><li>Icônes Google Material Symbols et police Inter</li><li>Aperçus d’arrêts complets, longues listes sur deux rangs</li><li>Nouveaux badges En Covoit’ Lignes</li></ul></div>
 </div>
 </div>
 <div id="near-pane" class="tab-pane">
@@ -2394,7 +2394,7 @@ const stopTheoryCache = new Map;
 
 function stopTheoryRowsHtml(vals) {
  if (!vals.length) return '<div class="bp-row">Aucun passage prévu</div>';
- return vals.map(v => {
+ return vals.slice(0, 5).map(v => {
   const rel = v.m <= 0 ? "maintenant" : v.m < 60 ? "dans " + v.m + " min" : "";
   const live = v.e;
   return `<div class="pass-row"><div class="pass-time"><b>${v.t}</b><small${live ? ' class="live"' : ""}>${live ? "● " : ""}${rel || (live ? "temps réel" : "théorique")}</small></div><span class="pass-line">${lineBadge(canonLine(v.l), "18px")}</span><span class="pass-dest">${v.h ? "→ " + covoitEsc(v.h) : ""}</span></div>`;
@@ -5111,8 +5111,6 @@ html.lite .tab-content, html.lite .app-header { background:var(--bg) !important;
 /* v27.1.1.2 */
 #info-panel .tab-header, .tab-header, #info-panel .filter-bar { background:var(--bg) !important; z-index:5; }
 .bp-head, .bp-hero { background:color-mix(in srgb, var(--bp-c) 34%, transparent) !important; -webkit-backdrop-filter:blur(18px) saturate(170%); backdrop-filter:blur(18px) saturate(170%); }
-.bus-glass svg[viewBox="0 0 1320 770"] { border-radius:26% / 45%; -webkit-backdrop-filter:blur(6px); backdrop-filter:blur(6px); }
-.bus-glass svg[viewBox="0 0 1320 770"] > path:first-child { fill-opacity:.62; stroke:#fff; stroke-opacity:.6; stroke-width:34; }
 .leaflet-popup-content:has(.bp) { width:auto !important; }
 .bp:has(.pass-row), .bp:has(.station-pass) { width:min(360px, 90vw) !important; }
 .bp .station-pass, .bp [data-k] { max-height:min(440px, 52vh) !important; }
@@ -5134,6 +5132,12 @@ html.lite .tab-content, html.lite .app-header { background:var(--bg) !important;
 .leaflet-tooltip-bottom::before { border-bottom-color:var(--glass-bg) !important; }
 .leaflet-tooltip-left::before { border-left-color:var(--glass-bg) !important; }
 .leaflet-tooltip-right::before { border-right-color:var(--glass-bg) !important; }
+html.lite .tab-header, html.lite #info-panel .tab-header, html.lite #info-panel .filter-bar { background:var(--bg) !important; }
+/* v27.1.1.5 : une seule couche translucide sous chaque bandeau */
+#info-panel .tab-header, .tab-header, #info-panel .filter-bar { background:rgba(var(--bg-rgb),.16) !important; }
+.bp { background:rgba(var(--bg-rgb),.4) !important; }
+.bp-head, .bp-hero { background:color-mix(in srgb, var(--bp-c) 26%, transparent) !important; }
+.leaflet-popup-content-wrapper:has(.bp) { background:transparent !important; }
 html.lite .tab-header, html.lite #info-panel .tab-header, html.lite #info-panel .filter-bar { background:var(--bg) !important; }
 </style>
 <script>
