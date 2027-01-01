@@ -14,7 +14,7 @@
 <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
 <link rel="stylesheet" href="https://unpkg.com/maplibre-gl@5.6.0/dist/maplibre-gl.css" />
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@100..900&display=swap">
-<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Material+Symbols+Rounded:opsz,wght,FILL,GRAD@40,500,0,0&icon_names=ac_unit,accessible_forward,add_location_alt,airport_shuttle,badge,bar_chart,bedtime,block,bolt,build,bus_map_pin,calendar_today,cancel,check_circle,chevron_right,close,code,credit_card,database,directions_bike,directions_boat,directions_bus,directions_car,domain,eco,elevator,escalator,funicular,info,keyboard_arrow_down,list,local_fire_department,local_gas_station,local_parking,location_city,location_on,map,mode_cool_off,my_location,not_accessible,progress_activity,refresh,schedule,search,signpost,subway,tag,train,tram,warning&display=block">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Material+Symbols+Rounded:opsz,wght,FILL,GRAD@40,500,0,0&icon_names=ac_unit,accessible_forward,add_location_alt,airport_shuttle,badge,bar_chart,bedtime,block,bolt,build,bus_map_pin,calendar_today,cancel,check_circle,chevron_right,close,code,credit_card,database,directions_bike,directions_boat,directions_bus,directions_car,domain,eco,elevator,escalator,filter_list,funicular,info,keyboard_arrow_down,list,local_fire_department,local_gas_station,local_parking,location_city,location_on,map,mode_cool_off,my_location,not_accessible,progress_activity,refresh,schedule,search,signpost,subway,tag,train,tram,warning&display=block">
 <style>
 * { margin: 0; padding: 0; box-sizing: border-box; }
 body, html {
@@ -822,6 +822,7 @@ button, input, select, textarea, .leaflet-container { font-family:'Inter', sans-
 .ms-eco::before { content:"eco"; }
 .ms-elevator::before { content:"elevator"; }
 .ms-escalator::before { content:"escalator"; }
+.ms-filter_list::before { content:"filter_list"; }
 .ms-funicular::before { content:"funicular"; }
 .ms-info::before { content:"info"; }
 .ms-keyboard_arrow_down::before { content:"keyboard_arrow_down"; }
@@ -860,6 +861,21 @@ img.pic { width:auto; display:inline-block; vertical-align:middle; margin:0 2px;
 .search-bar .search-field { position:relative; display:flex; flex:1; min-width:0; }
 .search-field > .ms { position:absolute; left:14px; top:50%; transform:translateY(-50%); font-size:20px; color:var(--text-muted); pointer-events:none; }
 .search-bar .search-field input { width:100%; padding-left:42px; }
+/* v27.1.1.8 */
+.tab-title { display:flex; align-items:center; justify-content:space-between; gap:10px; }
+#filter-btn { display:inline-flex; align-items:center; gap:6px; flex-shrink:0; height:34px; padding:0 14px; border-radius:17px; border:1px solid var(--glass-border-strong); background:var(--glass-bg-light); color:var(--text-primary); font-size:12px; font-weight:600; letter-spacing:0; cursor:pointer; }
+#filter-btn[aria-expanded="true"], #lines-pane .tab-header:has(input:not(:checked)) #filter-btn { background:var(--text-primary); color:var(--bg); }
+#info-panel #lines-pane #line-filters { background:transparent !important; -webkit-backdrop-filter:none; backdrop-filter:none; position:static; padding:12px 0 2px; border:0; max-height:26vh; overflow-y:auto; font-weight:600; letter-spacing:0; }
+#info-panel #lines-pane #line-filters[hidden] { display:none; }
+#credits-pane { overflow:hidden; }
+#credits-pane .credits-content { flex:1; min-height:0; overflow-y:auto; }
+#near-pane .tab-header { position:static; }
+@media (max-width:640px) {
+  /* le flou sur l'en-tête empêchait les onglets « fixed » d'aller en bas de l'écran */
+  .app-header { -webkit-backdrop-filter:none !important; backdrop-filter:none !important; }
+  .app-header .header-tabs { position:fixed; top:auto; bottom:0; left:0; right:0; -webkit-backdrop-filter:blur(18px) saturate(160%); backdrop-filter:blur(18px) saturate(160%); }
+  #info-panel.collapsed .panel-toggle { top:-130px; }
+}
 </style>
 </head>
 <body>
@@ -898,8 +914,8 @@ img.pic { width:auto; display:inline-block; vertical-align:middle; margin:0 2px;
 </div>
 </div>
 <nav class="header-tabs" role="tablist">
-<button class="header-tab active" data-tab="traffic" title="Infos trafic" aria-label="Infos trafic"><i class="ms ms-warning"></i><span class="tab-label">Infos trafic</span></button>
-<button class="header-tab" data-tab="accessibility" title="Accessibilité" aria-label="Accessibilité"><i class="ms ms-accessible_forward"></i><span class="tab-label">Accessibilité</span></button>
+<button class="header-tab active" data-tab="traffic" title="Infos trafic" aria-label="Infos trafic"><i class="ms ms-warning"></i><span class="tab-label">Trafic</span></button>
+<button class="header-tab" data-tab="accessibility" title="Accessibilité" aria-label="Accessibilité"><i class="ms ms-accessible_forward"></i><span class="tab-label">Accès</span></button>
 <button class="header-tab" data-tab="near" title="Autour de moi" aria-label="Autour de moi"><i class="ms ms-my_location"></i><span class="tab-label">Autour</span></button>
 <button class="header-tab" data-tab="stops" title="Arrêts" aria-label="Arrêts"><i class="ms ms-bus_map_pin"></i><span class="tab-label">Arrêts</span></button>
 <button class="header-tab" data-tab="lines" title="Lignes" aria-label="Lignes"><i class="ms ms-list"></i><span class="tab-label">Lignes</span></button>
@@ -921,7 +937,9 @@ img.pic { width:auto; display:inline-block; vertical-align:middle; margin:0 2px;
 <div id="stops-list" class="info-list"><div class="info-empty"><i class="ms ms-progress_activity spin"></i>Chargement...</div></div>
 </div>
 <div id="lines-pane" class="tab-pane">
-<div class="filter-bar">
+<div class="tab-header">
+<div class="tab-title">Toutes les lignes<button type="button" id="filter-btn" aria-expanded="false" aria-controls="line-filters" onclick="toggleLineFilters()"><i class="ms ms-filter_list"></i>Filtres</button></div>
+<div class="filter-bar" id="line-filters" hidden>
 <label><input type="checkbox" id="filter-metro" checked onchange="filterLines()"><span class="dot" style="background:#E2001A"></span>Métro</label>
 <label><input type="checkbox" id="filter-tram" checked onchange="filterLines()"><span class="dot" style="background:#662483"></span>Tramway</label>
 <label><input type="checkbox" id="filter-tb" checked onchange="filterLines()"><span class="dot" style="background:#fdc300"></span>Trambus</label>
@@ -935,7 +953,7 @@ img.pic { width:auto; display:inline-block; vertical-align:middle; margin:0 2px;
 <label><input type="checkbox" id="filter-cars" checked onchange="filterLines()"><span class="dot" style="background:#0075BF"></span>Cars Région</label>
 <label><input type="checkbox" id="filter-relais" checked onchange="filterLines()"><span class="dot" style="background:#FDC300"></span>Bus relais</label>
 </div>
-<div class="tab-header">Toutes les lignes</div>
+</div>
 <div id="lines-list" class="info-list"><div class="info-empty"><i class="ms ms-progress_activity spin"></i>Chargement...</div></div>
 </div>
 <div id="credits-pane" class="tab-pane">
@@ -944,8 +962,8 @@ img.pic { width:auto; display:inline-block; vertical-align:middle; margin:0 2px;
 <div class="credits-section"><h3><i class="ms ms-directions_bus"></i>TCL Loc Trafic</h3><p>Application de localisation en temps réel des transports en commun lyonnais.</p></div>
 <div class="credits-section"><h3><i class="ms ms-database"></i>Sources de données</h3><p>Données fournies par <a href="https://data.grandlyon.com" target="_blank">data.grandlyon.com</a><br>Viavélo : flux GBFS Ecovélo</p></div>
 <div class="credits-section"><h3><i class="ms ms-map"></i>Cartographie</h3><p><a href="https://openfreemap.org" target="_blank">OpenFreeMap</a> © OpenMapTiles<br>Données © <a href="https://www.openstreetmap.org" target="_blank">OpenStreetMap</a></p></div>
-<!-- ⚠️ VERSION : à chaque modification de ce fichier, augmenter le numéro de version de +1 (ex. v1.23 → v1.24) sur la ligne juste en dessous. -->
-<div class="credits-section"><h3><i class="ms ms-code"></i>Développement</h3><p><b>Version v27.1.1.6</b> « Verre » — 1er janvier 2027</p><ul class="changelog"><li>Passages : décompte en direct et repère de destination</li><li>Bandeaux de nouveau translucides, marqueurs de bus d’origine</li><li>Arrêts : les 5 prochains passages</li><li>Carte sans points d’intérêt, bandeaux translucides, barre de défilement neutre</li><li>Marqueurs de bus et en-têtes de pop-up en verre dépoli</li><li>Passages plus larges, aperçus des parcs relais et stations</li><li>Nouvelle barre de défilement, titres opaques</li><li>Nouveau logo TCL Loc Trafic</li><li>Interface en verre dépoli, thème sombre #13110D et thème clair #F3EEE6</li><li>« Navgône » corrigé en « Navigône »</li><li>Pictogrammes officiels des lignes, un seul préfixe par groupe</li><li>Icônes Google Material Symbols et police Inter</li><li>Aperçus d’arrêts complets, longues listes sur deux rangs</li><li>Nouveaux badges En Covoit’ Lignes</li></ul></div>
+<!-- ⚠️ VERSION : à chaque modification de ce fichier, augmenter le numéro de version de +1 ET remplacer la liste ci-dessous par les seuls changements de cette version. -->
+<div class="credits-section"><h3><i class="ms ms-code"></i>Développement</h3><p><b>Version v27.1.1.8</b> « Verre » — 1er janvier 2027</p><ul class="changelog"><li>Mobile : les onglets sont de nouveau en bas de l’écran</li></ul></div>
 </div>
 </div>
 <div id="near-pane" class="tab-pane">
@@ -2564,6 +2582,12 @@ function extractAllLinesFromStops() {
  });
  rebuildAllLines();
 }
+
+window.toggleLineFilters = () => {
+ const box = document.getElementById("line-filters");
+ box.hidden = !box.hidden;
+ document.getElementById("filter-btn").setAttribute("aria-expanded", String(!box.hidden));
+};
 
 window.filterLines = () => {
  const filters = {
@@ -4197,7 +4221,7 @@ const viaveloLogoHtml = px => '<span style="display:flex;align-items:center;just
 function velovPopupHtml(s) {
  const bikes = s.available_bikes || 0, stands = s.available_bike_stands || 0, total = bikes + stands;
  const cap = velovCap(s), color = velovStatusColor(s.offline ? null : bikes, cap), pct = total > 0 ? Math.round(bikes / total * 100) : 0;
- return `<div class="bp bp-s" style="--bp-c:${color}">\n                <div class="bp-head" style="background:color-mix(in srgb, ${VELOV_LOGO_COLOR} 26%, #0A111F);"><div class="bp-tile bp-tile-pr">${s.net ? viaveloLogoHtml(42) : velovLogoHtml(42)}</div><div><div class="bp-kind">Station Vélos libre service</div><div class="bp-title">${s.name}</div></div></div>\n                <div class="bp-body">\n                    <div class="bp-stats">${hasVelovTypes(s) ? `${s.elecOnly ? "" : `<div class="bp-stat"><b style="color:${velovStatusColor(s.mechanical_bikes, cap)}">${s.mechanical_bikes}</b><span><i class="ms ms-directions_bike"></i> méca.</span></div>`}<div class="bp-stat"><b style="color:${velovStatusColor(s.electrical_bikes, cap)}">${s.offline ? "?" : s.electrical_bikes}</b><span><i class="ms ms-bolt"></i> élec.</span></div><div class="bp-stat"><b style="color:${velovStandsColor(s.offline ? null : stands, cap)}">${s.offline ? "?" : stands}</b><span>places</span></div>` : `<div class="bp-stat"><b style="color:${color}">${bikes}</b><span>${s.net ? '<i class="ms ms-bolt"></i> élec.' : "vélos"}</span></div><div class="bp-stat"><b style="color:${velovStandsColor(s.offline ? null : stands, cap)}">${s.offline ? "?" : stands}</b><span>places libres</span></div>`}</div>\n                    <div class="bp-row bp-split"><span><i class="ms ms-directions_bike"></i> Vélos disponibles</span><b style="color:${color}">${s.offline ? "?" : bikes}</b></div>\n                    ${total > 0 ? `<div class="bp-row bp-split"><span>Remplissage</span><b>${pct}%</b></div><div class="bp-bar"><i style="width:${pct}%"></i></div>` : ""}${s.offline ? `<div class="bp-row"><i class="ms ms-info"></i>Temps réel indisponible · capacité ${s.bike_stands} vélos</div>` : ""}\n                </div></div>`;
+ return `<div class="bp bp-s" style="--bp-c:${color};width:min(310px, 86vw);">\n                <div class="bp-head" style="background:color-mix(in srgb, ${VELOV_LOGO_COLOR} 26%, #0A111F);"><div class="bp-tile bp-tile-pr">${s.net ? viaveloLogoHtml(42) : velovLogoHtml(42)}</div><div><div class="bp-kind">Station Vélos libre service</div><div class="bp-title">${s.name}</div></div></div>\n                <div class="bp-body">\n                    <div class="bp-stats">${hasVelovTypes(s) ? `${s.elecOnly ? "" : `<div class="bp-stat"><b style="color:${velovStatusColor(s.mechanical_bikes, cap)}">${s.mechanical_bikes}</b><span><i class="ms ms-directions_bike"></i> méca.</span></div>`}<div class="bp-stat"><b style="color:${velovStatusColor(s.electrical_bikes, cap)}">${s.offline ? "?" : s.electrical_bikes}</b><span><i class="ms ms-bolt"></i> élec.</span></div><div class="bp-stat"><b style="color:${velovStandsColor(s.offline ? null : stands, cap)}">${s.offline ? "?" : stands}</b><span>places</span></div>` : `<div class="bp-stat"><b style="color:${color}">${bikes}</b><span>${s.net ? '<i class="ms ms-bolt"></i> élec.' : "vélos"}</span></div><div class="bp-stat"><b style="color:${velovStandsColor(s.offline ? null : stands, cap)}">${s.offline ? "?" : stands}</b><span>places libres</span></div>`}</div>\n                    <div class="bp-row bp-split"><span><i class="ms ms-directions_bike"></i> Vélos disponibles</span><b style="color:${color}">${s.offline ? "?" : bikes}</b></div>\n                    ${total > 0 ? `<div class="bp-row bp-split"><span>Remplissage</span><b>${pct}%</b></div><div class="bp-bar"><i style="width:${pct}%"></i></div>` : ""}${s.offline ? `<div class="bp-row"><i class="ms ms-info"></i>Temps réel indisponible · capacité ${s.bike_stands} vélos</div>` : ""}\n                </div></div>`;
 }
 
 let velovUpdateTimeout = null;
