@@ -854,7 +854,7 @@ img.pic { width:auto; display:inline-block; vertical-align:middle; margin:0 2px;
 .search-bar .search-field { position:relative; display:flex; flex:1; min-width:0; }
 .search-field > .ms { position:absolute; left:14px; top:50%; transform:translateY(-50%); font-size:20px; color:var(--text-muted); pointer-events:none; }
 .search-bar .search-field input { width:100%; padding-left:42px; }
-</style><link rel="stylesheet" href="tcl-2027.css">
+</style>
 </head>
 <body>
 <div class="app-container">
@@ -954,7 +954,7 @@ img.pic { width:auto; display:inline-block; vertical-align:middle; margin:0 2px;
 <div class="credits-section"><h3><i class="ms ms-database"></i>Sources de données</h3><p>Données fournies par <a href="https://data.grandlyon.com" target="_blank">data.grandlyon.com</a><br>Viavélo : flux GBFS Ecovélo</p></div>
 <div class="credits-section"><h3><i class="ms ms-map"></i>Cartographie</h3><p><a href="https://openfreemap.org" target="_blank">OpenFreeMap</a> © OpenMapTiles<br>Données © <a href="https://www.openstreetmap.org" target="_blank">OpenStreetMap</a></p></div>
 <!-- ⚠️ VERSION : à chaque modification de ce fichier, augmenter le numéro de version de +1 (ex. v1.23 → v1.24) sur la ligne juste en dessous. -->
-<div class="credits-section"><h3><i class="ms ms-code"></i>Développement</h3><p>Préversion v1.58 - Correction des pictos - 2026</p></div>
+<div class="credits-section"><h3><i class="ms ms-code"></i>Développement</h3><p>Préversion v1.59 - Badges visibles - 2027</p></div>
 </div>
 </div>
 <div id="near-pane" class="tab-pane">
@@ -1260,7 +1260,7 @@ const imgCache = new Map;
  };
 
  // Pictogrammes officiels (data.grandlyon), servis par /picto/ ; repli automatique si le fichier manque
- window.pic = (file, height, label, fallback) => `<img class="pic" loading="lazy" src="${API_BASE}/picto/${encodeURIComponent(file)}.svg" alt="${label}" style="height:${height}" data-fb="${encodeURIComponent(fallback)}" onerror="this.replaceWith(document.createRange().createContextualFragment(decodeURIComponent(this.dataset.fb)))">`;
+ window.pic = (file, height, label, fallback) => `<img class="pic" src="${API_BASE}/picto/${encodeURIComponent(file)}.svg" alt="${label}" style="height:${height}" data-fb="${encodeURIComponent(fallback)}" onerror="this.replaceWith(document.createRange().createContextualFragment(decodeURIComponent(this.dataset.fb)))">`;
  const clean = v => String(v || "").toUpperCase().replace(/[^A-Z0-9]/g, "");
  // [motif de ligne, fichier mode_*.svg, icône de repli] : la première règle qui correspond gagne
  const MODES = [
