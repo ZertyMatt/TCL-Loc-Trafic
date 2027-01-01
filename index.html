@@ -846,6 +846,8 @@ button, input, select, textarea, .leaflet-container { font-family:'Inter', sans-
 .ms-tram::before { content:"tram"; }
 .ms-warning::before { content:"warning"; }
 .ico-eq { font-size:22px; }
+.line-id { display:inline-flex; align-items:center; gap:2px; white-space:nowrap; }
+.line-id img.pic { margin:0; }
 .ms-add_location_alt::before { content:"add_location_alt"; }
 img.pic { width:auto; display:inline-block; vertical-align:middle; margin:0 2px; }
 .line-tx { display:inline-flex; align-items:center; justify-content:center; height:var(--h); min-width:calc(var(--h) * 1.6); padding:0 4px; border-radius:4px; font-size:calc(var(--h) * .6); font-weight:700; vertical-align:middle; margin:0 2px; }
@@ -954,7 +956,7 @@ img.pic { width:auto; display:inline-block; vertical-align:middle; margin:0 2px;
 <div class="credits-section"><h3><i class="ms ms-database"></i>Sources de données</h3><p>Données fournies par <a href="https://data.grandlyon.com" target="_blank">data.grandlyon.com</a><br>Viavélo : flux GBFS Ecovélo</p></div>
 <div class="credits-section"><h3><i class="ms ms-map"></i>Cartographie</h3><p><a href="https://openfreemap.org" target="_blank">OpenFreeMap</a> © OpenMapTiles<br>Données © <a href="https://www.openstreetmap.org" target="_blank">OpenStreetMap</a></p></div>
 <!-- ⚠️ VERSION : à chaque modification de ce fichier, augmenter le numéro de version de +1 (ex. v1.23 → v1.24) sur la ligne juste en dessous. -->
-<div class="credits-section"><h3><i class="ms ms-code"></i>Développement</h3><p>Préversion v1.59 - Badges visibles - 2027</p></div>
+<div class="credits-section"><h3><i class="ms ms-code"></i>Développement</h3><p>Préversion v1.60 - Préfixes des lignes et icônes - 2027</p></div>
 </div>
 </div>
 <div id="near-pane" class="tab-pane">
@@ -1274,12 +1276,15 @@ const imgCache = new Map;
   const [, mode, ico] = MODES.find(m => m[0].test(clean(line))) || MODES[MODES.length - 1];
   return pic("mode_" + mode, typeof height === "number" ? height + "px" : height, mode, `<i class="ms ms-${ico}"></i>`);
  };
- window.lineBadge = (name, height = "20px") => {
-  const n = clean(name), br = BR_RE.exec(n);
-  if (br) return modeIcon(n, height) + lineBadge(brRef(br[1]), height);
-  if (n === "BR" || n === "RELAIS") return modeIcon(n, height);
+ const lineIndex = (n, name, height) => {
   const c = lineColor(name) || "#6b7280";
   return pic(n + "_ligne", height, n, `<span class="line-tx" style="--h:${height};background:${c};color:${ink(c)}">${n}</span>`);
+ };
+ // Toujours le préfixe mode_*.svg devant l'indice ; un bus relais reprend l'indice de la ligne remplacée
+ window.lineBadge = (name, height = "20px") => {
+  const n = clean(name), br = BR_RE.exec(n), ref = br ? brRef(br[1]) : name;
+  const index = n === "BR" || n === "RELAIS" ? "" : lineIndex(br ? clean(ref) : n, ref, height);
+  return `<span class="line-id">${modeIcon(n, height)}${index}</span>`;
  };
 })();
 
@@ -3195,7 +3200,7 @@ function vehicleDetailsHtml(bus) {
  if (v.bateau && v.modeleJson) items.push(cell("directions_boat", v.modele, "Modèle"));
  items.push(cell("domain", v.exploitant, "Exploitant"));
  if (v.n) items.push(cell(nIcon, v.n, "Norme / carburant"));
- items.push('<div style="display:flex;gap:10px;align-items:center;">' + flag(!!v.p, "accessible", "not_accessible", v.p ? "Accessible PMR" : "Non accessible PMR", "#9DB689") + (v.bateau ? "" : flag(climOn, "ac_unit", "mode_cool_off", v.c === "cond" ? "Climatisation conducteur seul" : v.c === 1 ? "Climatisé" : "Non climatisé", v.c === "cond" ? "#FFBA7F" : "#10B3C5")) + "</div>");
+ items.push('<div style="display:flex;gap:10px;align-items:center;">' + flag(!!v.p, "accessible_forward", "not_accessible", v.p ? "Accessible PMR" : "Non accessible PMR", "#9DB689") + (v.bateau ? "" : flag(climOn, "ac_unit", "mode_cool_off", v.c === "cond" ? "Climatisation conducteur seul" : v.c === 1 ? "Climatisé" : "Non climatisé", v.c === "cond" ? "#FFBA7F" : "#10B3C5")) + "</div>");
  if (v.g) items.push(cell("signpost", v.g, "Girouette"));
  if (v.s) items.push(cell("info", v.s, "Statut", "#FFBA7F"));
  return '<div style="display:grid;grid-template-columns:1fr 1fr;gap:6px 10px;margin-top:2px;">' + items.join("") + "</div>";
@@ -3274,7 +3279,7 @@ function busPopupHtml(bus) {
  const delayTxt = fmtDelay(bus.delay), delayOk = delayTxt === null, delayEarly = !delayOk && delayTxt[0] === "-", enCmd = busEnCommande(bus);
  const vehImgs = getVehicleImages(bus);
  const img = vehImgs.length ? `<img src="${vehImgs[0]}" loading="lazy" decoding="async" data-next="${vehImgs.slice(1).join("|")}" alt="" onload="this.classList.add('img-ok');imgCache.set(this.getAttribute('src'),'ok')" onerror="imgCache.set(this.getAttribute('src'),'error');var q=this.dataset.next.split('|').filter(function(u){return u&&imgCache.get(u)!=='error'});if(q.length){this.dataset.next=q.slice(1).join('|');this.src=q[0]}else{this.closest('.bp-hero').classList.add('bp-nophoto')}">` : "";
- return `<div class="bp" style="--bp-c:${mainColor}">\n                <div class="bp-hero${vehImgs.length ? "" : " bp-nophoto"}">${img}<div class="bp-logo">${lineImgHtml(line, "32px")}</div></div>\n                <div class="bp-body">\n                    ${enCmd ? '<div class="bp-err"><i class="ms ms-warning"></i><span>Erreur : ce véhicule est noté « En commande » mais il est présent sur la carte.</span></div>' : ""}\n                    <div class="bp-top"><span class="bp-label">Direction</span><span class="bp-chip ${delayOk ? "bp-ok" : delayEarly ? "bp-early" : "bp-late"}" title="${delayOk ? "" : delayEarly ? "En avance" : "En retard"}">${delayOk ? "À l'heure" : delayTxt}</span></div>\n                    <div class="bp-dest">${dest}</div>\n                    <div class="bp-veh">\n                        <div class="bp-model"><i class="ms ms-${/^NAVI/.test(line) ? "ship" : "bus"}"></i><span>${getVehicleType(bus)}</span><span class="bp-num"><i class="ms ms-tag"></i>${parcNumber(bus)}</span></div>\n                        ${vehicleDetailsHtml(bus)}\n                    </div>\n                </div>\n            </div>`;
+ return `<div class="bp" style="--bp-c:${mainColor}">\n                <div class="bp-hero${vehImgs.length ? "" : " bp-nophoto"}">${img}<div class="bp-logo">${lineImgHtml(line, "32px")}</div></div>\n                <div class="bp-body">\n                    ${enCmd ? '<div class="bp-err"><i class="ms ms-warning"></i><span>Erreur : ce véhicule est noté « En commande » mais il est présent sur la carte.</span></div>' : ""}\n                    <div class="bp-top"><span class="bp-label">Direction</span><span class="bp-chip ${delayOk ? "bp-ok" : delayEarly ? "bp-early" : "bp-late"}" title="${delayOk ? "" : delayEarly ? "En avance" : "En retard"}">${delayOk ? "À l'heure" : delayTxt}</span></div>\n                    <div class="bp-dest">${dest}</div>\n                    <div class="bp-veh">\n                        <div class="bp-model"><i class="ms ms-${/^NAVI/.test(line) ? "directions_boat" : "directions_bus"}"></i><span>${getVehicleType(bus)}</span><span class="bp-num"><i class="ms ms-tag"></i>${parcNumber(bus)}</span></div>\n                        ${vehicleDetailsHtml(bus)}\n                    </div>\n                </div>\n            </div>`;
 }
 
 // Déplace un marqueur de bus sans que son pop-up ouvert ne recadre la carte à chaque image
@@ -4201,7 +4206,7 @@ async function updateTraffic() {
    const bg = isPerturb ? "rgba(253,117,115,0.15)" : isTravaux ? "rgba(255,186,127,0.15)" : "rgba(16,179,197,0.15)";
    const bdr = isPerturb ? "rgba(253,117,115,0.3)" : isTravaux ? "rgba(255,186,127,0.3)" : "rgba(16,179,197,0.3)";
    const fg = isPerturb ? "#FD7573" : isTravaux ? "#FFBA7F" : "#10B3C5";
-   const icon = isPerturb ? '<i class="ms ms-warning"></i>' : isTravaux ? '<i class="ms ms-build"></i>' : '<i class="ms ms-block"></i>';
+   const icon = isPerturb ? '<i class="ms ms-warning"></i>' : isTravaux ? '<i class="ms ms-build"></i>' : '<i class="ms ms-info"></i>';
    const uniqueLines = [ ...new Set([ ...a.lines ].map(l => l.trim()).filter(Boolean)) ];
    const linesHtml = uniqueLines.map(line => lineImgHtml(line, "28px")).join("");
    return `<div class="info-item${popup ? " traffic-popup expanded" : ""}">\n                        <div class="info-summary"${popup ? "" : ' onclick="toggleInfoItem(this)"'}>\n                            <div class="info-line-badge" style="background:${bg};border:1px solid ${bdr};font-size:18px;color:${fg};">${icon}</div>\n                            <div class="info-summary-text">\n                                <div class="info-titre">${a.titre || "Info trafic"}</div>\n                                ${linesHtml ? `<div class="stop-lines" style="margin-top:6px;">${linesHtml}</div>` : ""}\n                                <div class="info-type" style="margin-top:5px;">${a.mode || "TCL"} • ${a.type || "Information"}</div>\n                            </div>\n                            ${popup ? "" : '<span class="info-chevron"><i class="ms ms-keyboard_arrow_down"></i></span>'}\n                        </div>\n                        <div class="info-detail">${a.message || "Aucun détail"}</div>\n                        ${popup ? '<button class="traffic-popup-close" type="button" aria-label="Fermer" onclick="closeTrafficPopup(this)"><i class="ms ms-close"></i></button>' : ""}\n                    </div>`;
