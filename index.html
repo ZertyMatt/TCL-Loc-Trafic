@@ -846,7 +846,9 @@ button, input, select, textarea, .leaflet-container { font-family:'Inter', sans-
 .ms-tram::before { content:"tram"; }
 .ms-warning::before { content:"warning"; }
 .ico-eq { font-size:22px; }
-.line-id { display:inline-flex; flex-wrap:wrap; align-items:center; gap:4px; max-width:100%; vertical-align:middle; }
+.line-id { display:inline-flex; align-items:flex-start; gap:4px; width:max-content; max-width:100%; vertical-align:middle; }
+.line-id > * { flex-shrink:0; }
+.line-id > .line-idx { display:flex; flex-wrap:wrap; gap:4px; flex-shrink:1; min-width:0; }
 .line-id svg { margin:0 !important; }
 .line-items { display:grid; grid-template-columns:repeat(auto-fill, minmax(104px, 1fr)); }
 .line-items > .line-item { display:flex; justify-content:center; align-items:center; padding-left:4px; padding-right:4px; }
@@ -958,7 +960,7 @@ img.pic { width:auto; display:inline-block; vertical-align:middle; margin:0 2px;
 <div class="credits-section"><h3><i class="ms ms-database"></i>Sources de données</h3><p>Données fournies par <a href="https://data.grandlyon.com" target="_blank">data.grandlyon.com</a><br>Viavélo : flux GBFS Ecovélo</p></div>
 <div class="credits-section"><h3><i class="ms ms-map"></i>Cartographie</h3><p><a href="https://openfreemap.org" target="_blank">OpenFreeMap</a> © OpenMapTiles<br>Données © <a href="https://www.openstreetmap.org" target="_blank">OpenStreetMap</a></p></div>
 <!-- ⚠️ VERSION : à chaque modification de ce fichier, augmenter le numéro de version de +1 (ex. v1.23 → v1.24) sur la ligne juste en dessous. -->
-<div class="credits-section"><h3><i class="ms ms-code"></i>Développement</h3><p>Préversion v1.67 - Préfixes regroupés - 2027</p></div>
+<div class="credits-section"><h3><i class="ms ms-code"></i>Développement</h3><p>Préversion v1.68 - Groupes de lignes alignés - 2027</p></div>
 </div>
 </div>
 <div id="near-pane" class="tab-pane">
@@ -1550,7 +1552,7 @@ const imgCache = new Map;
    if (first === "BR" || first === "RELAIS") return drawnBadge(list[0], first, height);
    const prefix = key === "BUS" ? busTab(height) : modePic(first, height);
    const indexes = br ? lineIndex(brRef(br[1]), height) : list.map(l => lineIndex(l, height)).join("");
-   return `<span class="line-id" data-count="${list.length}"${br ? ` data-relay="${encodeURIComponent(list[0])}"` : ""}>${prefix}${indexes}</span>`;
+   return `<span class="line-id" data-count="${list.length}"${br ? ` data-relay="${encodeURIComponent(list[0])}"` : ""}>${prefix}<span class="line-idx">${indexes}</span></span>`;
   }).join("");
  };
  window.lineBadge = (name, height = "20px") => lineList([ name ], height);
@@ -5091,7 +5093,7 @@ Lycée Louis Armand – Gleizé|46.00103926|4.705033703|10`.split("\n").map((row
 .leaflet-tooltip-left::before { border-left-color:#0E1729; }
 .leaflet-tooltip-right::before { border-right-color:#0E1729; }
 .tt-nom { display:block; border-left:3px solid var(--tt-c); padding-left:7px; }
-.tt-lignes { display:flex; gap:4px; margin-top:6px; }
+.tt-lignes { display:flex; flex-direction:column; align-items:flex-start; gap:4px; margin-top:6px; }
 .reglages { display:grid; gap:8px; padding:8px 12px 14px; }
 .reglages label { display:flex; justify-content:space-between; align-items:center; gap:10px; }
 .reglages select { background:#17233A; color:#EEF1F9; border:0; border-radius:8px; padding:6px 8px; font:inherit; }
