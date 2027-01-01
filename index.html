@@ -945,7 +945,7 @@ img.pic { width:auto; display:inline-block; vertical-align:middle; margin:0 2px;
 <div class="credits-section"><h3><i class="ms ms-database"></i>Sources de données</h3><p>Données fournies par <a href="https://data.grandlyon.com" target="_blank">data.grandlyon.com</a><br>Viavélo : flux GBFS Ecovélo</p></div>
 <div class="credits-section"><h3><i class="ms ms-map"></i>Cartographie</h3><p><a href="https://openfreemap.org" target="_blank">OpenFreeMap</a> © OpenMapTiles<br>Données © <a href="https://www.openstreetmap.org" target="_blank">OpenStreetMap</a></p></div>
 <!-- ⚠️ VERSION : à chaque modification de ce fichier, augmenter le numéro de version de +1 (ex. v1.23 → v1.24) sur la ligne juste en dessous. -->
-<div class="credits-section"><h3><i class="ms ms-code"></i>Développement</h3><p><b>Version v27.1.1.5</b> « Verre » — 1er janvier 2027</p><ul class="changelog"><li>Bandeaux de nouveau translucides, marqueurs de bus d’origine</li><li>Arrêts : les 5 prochains passages</li><li>Carte sans points d’intérêt, bandeaux translucides, barre de défilement neutre</li><li>Marqueurs de bus et en-têtes de pop-up en verre dépoli</li><li>Passages plus larges, aperçus des parcs relais et stations</li><li>Nouvelle barre de défilement, titres opaques</li><li>Nouveau logo TCL Loc Trafic</li><li>Interface en verre dépoli, thème sombre #13110D et thème clair #F3EEE6</li><li>« Navgône » corrigé en « Navigône »</li><li>Pictogrammes officiels des lignes, un seul préfixe par groupe</li><li>Icônes Google Material Symbols et police Inter</li><li>Aperçus d’arrêts complets, longues listes sur deux rangs</li><li>Nouveaux badges En Covoit’ Lignes</li></ul></div>
+<div class="credits-section"><h3><i class="ms ms-code"></i>Développement</h3><p><b>Version v27.1.1.6</b> « Verre » — 1er janvier 2027</p><ul class="changelog"><li>Passages : décompte en direct et repère de destination</li><li>Bandeaux de nouveau translucides, marqueurs de bus d’origine</li><li>Arrêts : les 5 prochains passages</li><li>Carte sans points d’intérêt, bandeaux translucides, barre de défilement neutre</li><li>Marqueurs de bus et en-têtes de pop-up en verre dépoli</li><li>Passages plus larges, aperçus des parcs relais et stations</li><li>Nouvelle barre de défilement, titres opaques</li><li>Nouveau logo TCL Loc Trafic</li><li>Interface en verre dépoli, thème sombre #13110D et thème clair #F3EEE6</li><li>« Navgône » corrigé en « Navigône »</li><li>Pictogrammes officiels des lignes, un seul préfixe par groupe</li><li>Icônes Google Material Symbols et police Inter</li><li>Aperçus d’arrêts complets, longues listes sur deux rangs</li><li>Nouveaux badges En Covoit’ Lignes</li></ul></div>
 </div>
 </div>
 <div id="near-pane" class="tab-pane">
@@ -2397,7 +2397,7 @@ function stopTheoryRowsHtml(vals) {
  return vals.slice(0, 5).map(v => {
   const rel = v.m <= 0 ? "maintenant" : v.m < 60 ? "dans " + v.m + " min" : "";
   const live = v.e;
-  return `<div class="pass-row"><div class="pass-time"><b>${v.t}</b><small${live ? ' class="live"' : ""}>${live ? "● " : ""}${rel || (live ? "temps réel" : "théorique")}</small></div><span class="pass-line">${lineBadge(canonLine(v.l), "18px")}</span><span class="pass-dest">${v.h ? "→ " + covoitEsc(v.h) : ""}</span></div>`;
+  return `<div class="pass-row" data-hm="${v.t}" data-live="${live ? 1 : ""}"><div class="pass-time"><b>${v.t}</b><small${live ? ' class="live"' : ""}>${live ? "● " : ""}${rel || (live ? "temps réel" : "théorique")}</small></div><span class="pass-line">${lineBadge(canonLine(v.l), "18px")}</span><span class="pass-dest">${v.h ? '<i class="ms ms-location_on"></i> ' + covoitEsc(v.h) : ""}</span></div>`;
  }).join("");
 }
 
@@ -2412,6 +2412,19 @@ function markStopServed(el, vals, line, marker) {
  });
 }
 
+// Décompte en direct : « dans X min » recalculé toutes les 5 s, passages rechargés toutes les 30 s
+function tickPassages() {
+ const now = new Date, cur = now.getHours() * 60 + now.getMinutes();
+ document.querySelectorAll(".pass-row[data-hm]").forEach(row => {
+  const [h, m] = row.dataset.hm.split(":").map(Number);
+  const left = (h * 60 + m - cur + 2160) % 1440 - 720, live = row.dataset.live;
+  if (isNaN(left)) return;
+  row.style.display = left < 0 ? "none" : "";
+  row.querySelector("small").textContent = (live ? "● " : "") + (left <= 0 ? "maintenant" : left < 60 ? "dans " + left + " min" : live ? "temps réel" : "théorique");
+ });
+}
+setInterval(tickPassages, 5000);
+setInterval(() => document.querySelectorAll(".stop-theory[data-sid]").forEach(el => fillStopTheory(el.dataset.sid)), 30000);
 async function fillStopTheory(id, line, marker) {
  const sel = '.stop-theory[data-sid="' + id + '"]';
  const el = document.querySelector(sel);
