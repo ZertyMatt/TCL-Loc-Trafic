@@ -861,7 +861,7 @@ img.pic { width:auto; display:inline-block; vertical-align:middle; margin:0 2px;
 .search-bar .search-field { position:relative; display:flex; flex:1; min-width:0; }
 .search-field > .ms { position:absolute; left:14px; top:50%; transform:translateY(-50%); font-size:20px; color:var(--text-muted); pointer-events:none; }
 .search-bar .search-field input { width:100%; padding-left:42px; }
-/* v27.1.1.8 */
+/* v27.1.1.9 */
 .tab-title { display:flex; align-items:center; justify-content:space-between; gap:10px; }
 #filter-btn { display:inline-flex; align-items:center; gap:6px; flex-shrink:0; height:34px; padding:0 14px; border-radius:17px; border:1px solid var(--glass-border-strong); background:var(--glass-bg-light); color:var(--text-primary); font-size:12px; font-weight:600; letter-spacing:0; cursor:pointer; }
 #filter-btn[aria-expanded="true"], #lines-pane .tab-header:has(input:not(:checked)) #filter-btn { background:var(--text-primary); color:var(--bg); }
@@ -874,6 +874,8 @@ img.pic { width:auto; display:inline-block; vertical-align:middle; margin:0 2px;
   /* le flou sur l'en-tête empêchait les onglets « fixed » d'aller en bas de l'écran */
   .app-header { -webkit-backdrop-filter:none !important; backdrop-filter:none !important; }
   .app-header .header-tabs { position:fixed; top:auto; bottom:0; left:0; right:0; -webkit-backdrop-filter:blur(18px) saturate(160%); backdrop-filter:blur(18px) saturate(160%); }
+  .app-header .header-tabs { background:var(--bg) !important; }
+  .leaflet-popup .bp { max-height:calc(100dvh - 180px); overflow-y:auto; }
   #info-panel.collapsed .panel-toggle { top:-130px; }
 }
 </style>
@@ -963,7 +965,7 @@ img.pic { width:auto; display:inline-block; vertical-align:middle; margin:0 2px;
 <div class="credits-section"><h3><i class="ms ms-database"></i>Sources de données</h3><p>Données fournies par <a href="https://data.grandlyon.com" target="_blank">data.grandlyon.com</a><br>Viavélo : flux GBFS Ecovélo</p></div>
 <div class="credits-section"><h3><i class="ms ms-map"></i>Cartographie</h3><p><a href="https://openfreemap.org" target="_blank">OpenFreeMap</a> © OpenMapTiles<br>Données © <a href="https://www.openstreetmap.org" target="_blank">OpenStreetMap</a></p></div>
 <!-- ⚠️ VERSION : à chaque modification de ce fichier, augmenter le numéro de version de +1 ET remplacer la liste ci-dessous par les seuls changements de cette version. -->
-<div class="credits-section"><h3><i class="ms ms-code"></i>Développement</h3><p><b>Version v27.1.1.8</b> « Verre » — 1er janvier 2027</p><ul class="changelog"><li>Mobile : les onglets sont de nouveau en bas de l’écran</li></ul></div>
+<div class="credits-section"><h3><i class="ms ms-code"></i>Développement</h3><p><b>Version v27.1.1.9</b> « Verre » — 1er janvier 2027</p><ul class="changelog"><li>Arrêts : la pointe de la fenêtre reste sur le point quand les horaires s’affichent</li><li>Mobile : les fenêtres de la carte passent sous les onglets et restent visibles entre le logo et les onglets</li></ul></div>
 </div>
 </div>
 <div id="near-pane" class="tab-pane">
@@ -5215,6 +5217,23 @@ function setUi(v) {
  try { localStorage.setItem("tcl-ui", v); } catch {}
 }
 { let v = "dark"; try { v = localStorage.getItem("tcl-ui") || v; } catch {} setUi(v); }
+</script>
+<script>
+// Fenêtres de la carte : recentrées quand leur contenu grandit (horaires), et gardées entre l'en-tête et les onglets sur mobile
+if (matchMedia("(max-width: 640px)").matches) Object.assign(L.Popup.prototype.options, { autoPanPaddingTopLeft: [ 8, 70 ], autoPanPaddingBottomRight: [ 8, 80 ] });
+map.on("popupopen", e => {
+ const p = e.popup;
+ if (!window.ResizeObserver || !p._contentNode) return;
+ p._ro?.disconnect();
+ p._ro = new ResizeObserver(() => {
+  if (!p.isOpen()) return;
+  p._updateLayout();
+  p._updatePosition();
+  p._adjustPan();
+ });
+ p._ro.observe(p._contentNode);
+});
+map.on("popupclose", e => e.popup._ro?.disconnect());
 </script>
 </body>
 </html>
