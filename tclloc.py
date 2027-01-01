@@ -1360,7 +1360,7 @@ def picto(name):
         return '', 404
     return Response(data, mimetype='image/svg+xml', headers={'Cache-Control': 'public, max-age=86400'})
 
-SITE_FILES = {n: n for n in ('index.html', 'parc.json', 'TCL.ttf', 'tcl-2027.css', 'manifest.json', 'sw.js', 'icon-192.png', 'icon-512.png', 'icon-maskable-512.png')}
+SITE_FILES = {n: n for n in ('index.html', 'parc.json', 'TCL.ttf', 'manifest.json', 'sw.js', 'icon-192.png', 'icon-512.png', 'icon-maskable-512.png')}
 SITE_FILES[''] = 'index.html'
 
 @app.route('/')
