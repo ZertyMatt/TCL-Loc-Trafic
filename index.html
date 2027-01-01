@@ -960,7 +960,7 @@ img.pic { width:auto; display:inline-block; vertical-align:middle; margin:0 2px;
 <div class="credits-section"><h3><i class="ms ms-database"></i>Sources de données</h3><p>Données fournies par <a href="https://data.grandlyon.com" target="_blank">data.grandlyon.com</a><br>Viavélo : flux GBFS Ecovélo</p></div>
 <div class="credits-section"><h3><i class="ms ms-map"></i>Cartographie</h3><p><a href="https://openfreemap.org" target="_blank">OpenFreeMap</a> © OpenMapTiles<br>Données © <a href="https://www.openstreetmap.org" target="_blank">OpenStreetMap</a></p></div>
 <!-- ⚠️ VERSION : à chaque modification de ce fichier, augmenter le numéro de version de +1 (ex. v1.23 → v1.24) sur la ligne juste en dessous. -->
-<div class="credits-section"><h3><i class="ms ms-code"></i>Développement</h3><p>Préversion v1.68 - Groupes de lignes alignés - 2027</p></div>
+<div class="credits-section"><h3><i class="ms ms-code"></i>Développement</h3><p>Préversion v1.69 - Toutes les lignes des arrêts - 2027</p></div>
 </div>
 </div>
 <div id="near-pane" class="tab-pane">
@@ -4778,7 +4778,7 @@ setTimeout(() => map.invalidateSize(), 200);
   const color = lineColor(lines[0] || "") || STOP_COLOR;
   const one = st.stops.length === 1 ? st.stops[0] : null;
   return L.circleMarker([ st.lat, st.lon ], Object.assign(stopCircleStyle(color, false), { bubblingMouseEvents: false }))
-   .bindTooltip(`<span class="tt-nom" style="--tt-c:${color}">${covoitEsc(st.nom)}</span><span class="tt-lignes">${lineList(lines.slice(0, 6), "16px")}</span>`, { direction: "top", offset: [ 0, -8 ], className: "tt-stop" })
+   .bindTooltip(`<span class="tt-nom" style="--tt-c:${color}">${covoitEsc(st.nom)}</span><span class="tt-lignes">${lineList(lines, "16px")}</span>`, { direction: "top", offset: [ 0, -8 ], className: "tt-stop" })
    .bindPopup(() => one ? stopPopupHtml(one.nom, one.id, color, st.lat, st.lon) : stationPopupHtml(st, color),
     { maxWidth: 270, className: "tcl-popup" });
  }
@@ -5094,6 +5094,7 @@ Lycée Louis Armand – Gleizé|46.00103926|4.705033703|10`.split("\n").map((row
 .leaflet-tooltip-right::before { border-right-color:#0E1729; }
 .tt-nom { display:block; border-left:3px solid var(--tt-c); padding-left:7px; }
 .tt-lignes { display:flex; flex-direction:column; align-items:flex-start; gap:4px; margin-top:6px; }
+.tt-lignes .line-id { max-width:min(560px, 85vw); }
 .reglages { display:grid; gap:8px; padding:8px 12px 14px; }
 .reglages label { display:flex; justify-content:space-between; align-items:center; gap:10px; }
 .reglages select { background:#17233A; color:#EEF1F9; border:0; border-radius:8px; padding:6px 8px; font:inherit; }
