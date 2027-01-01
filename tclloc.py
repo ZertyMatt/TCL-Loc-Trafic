@@ -1179,6 +1179,7 @@ def get_stop_passages(stop_id):
 # --- Fonction de chargement initial en arrière-plan ---
 def initial_load():
     """Charge toutes les données au démarrage (sauf les bus)"""
+    threading.Thread(target=load_pictos, daemon=True).start()
     print("\n" + "="*50)
     print("🚀 CHARGEMENT INITIAL DES DONNÉES (hors bus)" + ("  [MESURE SÉRIE]" if MEASURE_SERIAL else ""))
     print("="*50 + "\n")
@@ -1332,23 +1333,29 @@ picto_cache = {'files': {}, 'retry_at': 0}
 picto_lock = threading.Lock()
 
 def load_pictos():
-    with picto_lock:
-        if not picto_cache['files'] and time.time() >= picto_cache['retry_at']:
-            picto_cache['retry_at'] = time.time() + 600  # nouvel essai dans 10 min si échec
-            try:
-                r = requests.get(PICTO_URL, timeout=30)
-                r.raise_for_status()
-                with zipfile.ZipFile(io.BytesIO(r.content)) as z:
-                    # clé = nom de fichier en minuscules : C1_Ligne.svg et C1_ligne.svg sont équivalents
-                    picto_cache['files'] = {n.rsplit('/', 1)[-1].lower(): z.read(n) for n in z.namelist() if n.lower().endswith('.svg')}
-                print(f"[picto] {len(picto_cache['files'])} fichiers chargés")
-            except Exception as e:
-                print(f"[picto] échec : {e}")
-    return picto_cache['files']
+    """Télécharge l'archive une fois (avec les identifiants Grand Lyon). Ne bloque jamais les requêtes web."""
+    if picto_cache['files'] or time.time() < picto_cache['retry_at'] or not picto_lock.acquire(blocking=False):
+        return
+    try:
+        picto_cache['retry_at'] = time.time() + 600  # nouvel essai dans 10 min si échec
+        r = http.get(PICTO_URL, timeout=30)  # http : identifiants et relais éventuel
+        r.raise_for_status()
+        with zipfile.ZipFile(io.BytesIO(r.content)) as z:
+            # clé = nom de fichier en minuscules : C1_Ligne.svg et C1_ligne.svg sont équivalents
+            picto_cache['files'] = {n.rsplit('/', 1)[-1].lower(): z.read(n) for n in z.namelist() if n.lower().endswith('.svg')}
+            print(f"[picto] {len(picto_cache['files'])} SVG chargés, exemples du zip : {z.namelist()[:12]}")
+    except Exception as e:
+        print(f"[picto] échec : {e}")
+    finally:
+        picto_lock.release()
 
 @app.route('/picto/<name>')
 def picto(name):
-    data = load_pictos().get(name.lower())
+    files = picto_cache['files']
+    if not files:
+        threading.Thread(target=load_pictos, daemon=True).start()
+        return '', 503, {'Cache-Control': 'no-store'}
+    data = files.get(name.lower())
     if data is None:
         return '', 404
     return Response(data, mimetype='image/svg+xml', headers={'Cache-Control': 'public, max-age=86400'})
