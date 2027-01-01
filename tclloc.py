@@ -1326,6 +1326,33 @@ def get_viavelo():
         return jsonify(error='indisponible'), 502
     return jsonify(stations=viavelo_cache['stations'])
 
+# --- Pictogrammes officiels (modes et lignes) ---
+PICTO_URL = 'https://download.data.grandlyon.com/files/rdata/tcl_sytral.tclpictogrammes/Pictogrammes_modes_lignes_dissocies.zip'
+picto_cache = {'files': {}, 'retry_at': 0}
+picto_lock = threading.Lock()
+
+def load_pictos():
+    with picto_lock:
+        if not picto_cache['files'] and time.time() >= picto_cache['retry_at']:
+            picto_cache['retry_at'] = time.time() + 600  # nouvel essai dans 10 min si échec
+            try:
+                r = requests.get(PICTO_URL, timeout=30)
+                r.raise_for_status()
+                with zipfile.ZipFile(io.BytesIO(r.content)) as z:
+                    # clé = nom de fichier en minuscules : C1_Ligne.svg et C1_ligne.svg sont équivalents
+                    picto_cache['files'] = {n.rsplit('/', 1)[-1].lower(): z.read(n) for n in z.namelist() if n.lower().endswith('.svg')}
+                print(f"[picto] {len(picto_cache['files'])} fichiers chargés")
+            except Exception as e:
+                print(f"[picto] échec : {e}")
+    return picto_cache['files']
+
+@app.route('/picto/<name>')
+def picto(name):
+    data = load_pictos().get(name.lower())
+    if data is None:
+        return '', 404
+    return Response(data, mimetype='image/svg+xml', headers={'Cache-Control': 'public, max-age=86400'})
+
 SITE_FILES = {n: n for n in ('index.html', 'parc.json', 'TCL.ttf', 'tcl-2027.css', 'manifest.json', 'sw.js', 'icon-192.png', 'icon-512.png', 'icon-maskable-512.png')}
 SITE_FILES[''] = 'index.html'
 
